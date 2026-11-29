@@ -542,7 +542,7 @@ class HiddenDesktop:
             # this, so past here the failure would read as a reset X
             # connection rather than as this (issue 5).
             raise Unsupported(
-                f"the nested shell's Wayland socket {socket!r} is longer than "
+                f"the nested shell's Wayland socket {socket} is longer than "
                 f"a Unix socket path can be ({SUN_PATH_MAX} bytes with its "
                 "terminator). The runtime directory is made under TMPDIR; "
                 "point TMPDIR at a shorter directory."
