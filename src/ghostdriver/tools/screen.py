@@ -202,8 +202,10 @@ class ScreenTools(_ToolboxCore):
             target = holder
 
         try:
+            # The one call that may put the screen_share picker up (G#9).
             png, width, height = session.run(
-                lambda: capture_window(target.handle, region=crop, scale=scale))
+                lambda: capture_window(target.handle, region=crop, scale=scale),
+                may_ask=True)
         except CaptureError as exc:
             return _error(ErrorKind.NOT_ACTIONABLE, str(exc))
 

@@ -316,9 +316,18 @@ def build_server(sessions: SessionManager | None = None) -> Any:
             "(wxGTK3 on Linux); the keystroke aborts if the foreground or "
             "pointer moves. Off by default; needs tier interactive or full."
         ))] = False,
+        screen_share: Annotated[bool, Field(description=(
+            "Capture through a picker the person answers (G#9), for a GNOME "
+            "Wayland desktop, where nothing else can photograph a window: "
+            "the first capture of each window of the target shows the person "
+            "a 'share' dialog to choose it, and later captures of that window "
+            "are silent. Ask the person before setting it. Refused where "
+            "capture needs no consent. Off by default."
+        ))] = False,
     ) -> dict[str, Any]:
         result = box.attach(pid, tier=tier, profile_path=profile_path,
-                            isolation=isolation, clipboard=clipboard, live=live)
+                            isolation=isolation, clipboard=clipboard, live=live,
+                            screen_share=screen_share)
         if not result.get("needs_consent"):
             return result
 

@@ -29,7 +29,8 @@ from . import display, session_type
 #: What is answered. Everything else in `winapi` refuses.
 _WIRED = ("class_name", "is_visible_style", "foreground_window",
           "resolve_live_window", "is_hung", "is_minimized",
-          "client_centre", "client_to_screen", "screen_to_client")
+          "client_centre", "client_to_screen", "screen_to_client",
+          "screen_share_unavailable")
 
 
 def resolve_live_window(pid: int) -> int:
@@ -48,6 +49,12 @@ def resolve_live_window(pid: int) -> int:
     tree.enumerate_process(pid)
     fg = display.active_window() or 0
     return fg if fg and fg in display.windows_of(pid) else 0
+
+
+def screen_share_unavailable() -> str | None:
+    """Why `attach(screen_share=True)` cannot work here, or None (G#9)."""
+    from . import screen_share
+    return screen_share.unavailable()
 
 
 def class_name(xid: int) -> str:

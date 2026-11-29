@@ -9483,3 +9483,100 @@ the operator's desktop asks the operator's. On dobby, live, through
 `current().capture_window` inside `HiddenDesktop.run`: 520x540 in 0.03s,
 and `ink_fraction` 0.796 for the whole frame. Issue #7; D46, D66, D#40f,
 D#215, D#217.
+
+### G#9. On a GNOME Wayland desktop, capture is through the ScreenCast portal, opt-in at attach
+
+**What was measured.** This is W6's second half, on dobby (GNOME 50.1,
+Wayland), with the operator present and consenting to each dialog. The
+measurements are in issue 9.
+
+- `org.gnome.Shell.Screenshot` and `org.gnome.Shell.Introspect` answer
+  AccessDenied to a caller not on GNOME's allowlist. Without Introspect
+  there is no mutter window id, and `org.gnome.Mutter.ScreenCast.RecordWindow`
+  without one records the focused window, which is the person's.
+- The ScreenCast portal, asked for one WINDOW source with
+  `persist_mode=2`, shows the person a picker. The stream is the picked
+  window alone, top-left on a transparent canvas the size of the monitor.
+  Nothing else on the desktop is in it.
+- The `restore_token` makes the next capture of the same window silent:
+  Start answered in 0.04s against 18.79s with the picker. A restarted
+  target is a new window, and the picker came back.
+- Trimmed to alpha above 99%, the window measured 520x572, exactly the
+  AT-SPI frame's size. Plain `-trim` kept the shadow (538x590).
+- A fresh stream's first buffer can be the canvas with nothing drawn yet,
+  alpha 0 everywhere. The first build took that buffer and trimmed it to
+  0x0.
+
+**Decision.** This was the operator's to make, and they chose it.
+`attach(screen_share=True)` is the person's consent, given once per
+session like `live` (D#111). It is announced in the session summary. A
+backend without the route refuses it, rather than accepting a flag that
+would authorise nothing there (D33). So does a desktop where the route is
+unavailable: no portal, no `pipewiresrc`, or no `convert`.
+
+Without the flag nothing changes: capture on a Wayland desktop is refused
+as before (D#215).
+
+With it, the Linux `capture_window` and `ink_fraction` use the portal when
+a handle has no X window and the desktop is Wayland. `Session.run` tells
+the backend how far the consent reaches, through `backends.SCREEN_SHARE`,
+set inside the call so it crosses a runner's thread with it:
+
+- Only the `capture` tool passes `may_ask`, so only an explicit capture can
+  put the picker up.
+- Every other call is "silent". It may use a window the person already
+  picked; for any other window it raises `NotPickedYet`
+  (`UnsupportedPlatform`), which `read` reports as `ink: null`.
+
+So a read never puts a dialog on the person's screen mid-action.
+
+The person chooses the window, not this code, so the pick is checked:
+- **Size.** The trimmed frame must equal the AT-SPI frame's size, or the
+  capture is refused and the token is not kept.
+- **Tokens.** Kept per frame handle, which names one window of one process.
+- **Picker wait.** A capture that may ask waits up to 120s for the person.
+- **Silent wait.** A silent capture waits 2s, because a token that no
+  longer restores puts the picker up, and a silent call must not leave it
+  there.
+- **Frames.** The first frame with anything drawn is taken, within 5s. A
+  frame with no transparent margin, such as a maximized window, is the
+  window entire.
+
+Each capture opens a portal session and closes it after one frame, so the
+sharing indicator is up for a fraction of a second, not for the session.
+
+**Not chosen.**
+- A per-call parameter: an agent could have opted in without the person.
+- A profile field: it would be consent given once by whoever wrote the
+  profile.
+- Keeping one portal session open per window: faster, but the sharing
+  indicator would stay up all session.
+
+**Not covered.**
+- Modal dialogs are windows of their own, so presumably each needs its own
+  pick. Unmeasured.
+- A minimized window. Unmeasured.
+- Whether the indicator visibly flashes. Unmeasured.
+- Tokens live in this process's memory, so a restarted server asks again.
+- `capture(region=...)` without a locator on Linux still needs
+  `winapi.window_from_point`, which is not built. That gap predates this
+  decision.
+- Other compositors: KDE and wlroots each have their own portal backends,
+  and none was measured (plan, Phase 3).
+
+**Evidence.**
+- `tests/test_screen_share_session.py` (`env: any`): the attach gate, the
+  level `Session.run` sets, including across a runner thread, and the
+  summary.
+- `tests/test_linux_screen_share.py`: asking and keeping a token, a silent
+  re-capture, a read that cannot ask, a pick of another window refused and
+  forgotten, the shadow trimmed, an empty first frame skipped, and both
+  backend routes. The portal is stood in and the real `convert` runs.
+- Live on dobby, through `Toolbox.attach(screen_share=True)` against the
+  GTK fixture:
+  - a session without the flag: `capture` refused (`denied_by_environment`);
+  - first `capture`: the picker, then 520x572 in 4.13s;
+  - second: silent, in 0.49s;
+  - `capture(locator='name="Apply" index=1')`: silent, cropped to 486x24.
+
+Issue #9; D33, D46, D66, D#111, D#215, G#7.
