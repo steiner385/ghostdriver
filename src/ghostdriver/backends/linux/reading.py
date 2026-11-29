@@ -172,6 +172,9 @@ def capture_window(
         raise CaptureError("scale below 1 is not implemented on the Linux backend yet")
     xid = _toplevel_xid(handle)
     if xid is None:
+        shared = _shared_png(handle)
+        if shared is not None:
+            return _cropped(shared[0], region) if region else shared
         # On Wayland no frame has an xid; say that, not "a control" (#215).
         session_type.require_x11("capture")
         raise CaptureError(
@@ -179,6 +182,34 @@ def capture_window(
             "control is an accessible with no drawable of its own."
         )
     return capture_xid(xid, region=region)
+
+
+def _shared_png(handle: int) -> tuple[bytes, int, int] | None:
+    """The window through the ScreenCast portal, when this call carries the
+    person's `screen_share` consent on a Wayland desktop (G#9); else None."""
+    from .. import SCREEN_SHARE
+
+    level = SCREEN_SHARE.get()
+    if level is None or session_type.display_server() != "wayland":
+        return None
+    from . import screen_share
+    return screen_share.window_png(handle, ask=level == "ask")
+
+
+def _cropped(png: bytes, region: tuple[int, int, int, int]) -> tuple[bytes, int, int]:
+    """`png` cropped to `region`. On a Wayland desktop a control's extents
+    are window-relative (W3), which is the frame's own pixel space."""
+    left, top, right, bottom = region
+    try:
+        done = subprocess.run(
+            ["convert", "png:-", "-crop", f"{right - left}x{bottom - top}+{left}+{top}",
+             "+repage", "png:-"], input=png, capture_output=True, timeout=20, check=False)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise CaptureError(f"the capture command failed: {exc}") from exc
+    if done.returncode != 0 or not done.stdout:
+        raise CaptureError("the region could not be cut from the window: "
+                           + done.stderr.decode("utf-8", "replace").strip()[:300])
+    return done.stdout, *_png_size(done.stdout)
 
 
 def capture_xid(
@@ -296,10 +327,23 @@ def ink_fraction(handle: int, *,
     """
     xid = _toplevel_xid(handle)
     if xid is None:
+        shared = _shared_png(handle)
+        if shared is not None:
+            png = _cropped(shared[0], region)[0] if region else shared[0]
+            return _ink_of_ppm(_ppm_of(png))
         # 0.0 would say "paints nothing" on a desktop that cannot look (#215).
         session_type.require_x11("ink_fraction")
         return 0.0
     return ink_fraction_xid(xid, region=region)
+
+
+def _ppm_of(png: bytes) -> bytes:
+    try:
+        done = subprocess.run(["convert", "png:-", "-resize", "128x128>", "ppm:-"],
+                              input=png, capture_output=True, timeout=20, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        return b""
+    return done.stdout
 
 
 def ink_fraction_xid(xid: int, *,

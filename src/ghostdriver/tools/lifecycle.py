@@ -165,6 +165,7 @@ class LifecycleTools(_LiveCore):
         isolation: str = "none",
         clipboard: bool = False,
         live: bool = False,
+        screen_share: bool = False,
     ) -> dict:
         """Open a session against a target the operator has approved.
 
@@ -218,6 +219,9 @@ class LifecycleTools(_LiveCore):
         live_window, live_error = self._live_window_or_error(pid, tier_value, live)
         if live_error is not None:
             return live_error
+        screen_share, share_error = self._screen_share_or_error(screen_share)
+        if share_error is not None:
+            return share_error
 
         missing = _missing_profile(profile_path)
         if missing is not None:
@@ -231,7 +235,7 @@ class LifecycleTools(_LiveCore):
                 pid,
                 command_line=command_line,
                 tier=tier_value, profile=profile, clipboard=clipboard,
-                live_window=live_window,
+                live_window=live_window, screen_share=screen_share,
             )
         except ConsentRequired as exc:
             endpoints = extract_endpoints(command_line)

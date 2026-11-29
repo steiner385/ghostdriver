@@ -323,14 +323,24 @@ class Session:
     #: the real keyboard for an instant to commit a value a toolkit accepts
     #: no other way. 0 is the default and the safe case: no live input.
     live_window: int = 0
+    #: Whether the person agreed, at attach, to capture through a picker
+    #: (G#9): on GNOME Wayland the first capture of each window asks them to
+    #: pick it, and later ones are silent. False by default.
+    screen_share: bool = False
 
-    def run(self, fn):
+    def run(self, fn, *, may_ask: bool = False):
         """Execute `fn` where this session's target can be seen.
 
         A plain call for an ordinary session; for a hidden-desktop one, on
         the desktop-bound thread. Everything in the tool layer that touches
         the backend goes through here, so one seam covers every tool.
+
+        `may_ask` is the capture tool's: in a `screen_share` session it is
+        the one call that may put the picker up. Every other call may only
+        use a window already picked (G#9).
         """
+        if self.screen_share:
+            fn = _with_screen_share(fn, "ask" if may_ask else "silent")
         return self.runner(fn) if self.runner is not None else fn()
 
     def summary(self) -> dict:
@@ -356,6 +366,13 @@ class Session:
         known = self.profile.sensitivity.describe()
         if known:
             described["input_sensitivity"] = known
+        if self.screen_share:
+            described["screen_share"] = (
+                "granted: the first capture of each window of the target "
+                "shows the person a picker to choose it, and later captures "
+                "of that window are silent. Other reads use a window only "
+                "once it has been picked (G#9)"
+            )
         if self.live_window:
             described["live_actuation"] = (
                 f"granted for window {self.live_window:#x}: a value this "
@@ -363,6 +380,19 @@ class Session:
                 "aborting if the operator's foreground or pointer moves (D#111)"
             )
         return described
+
+
+def _with_screen_share(fn: Callable[[], Any], level: str) -> Callable[[], Any]:
+    """`fn`, run with the backend told how far `screen_share` reaches."""
+    from .backends import SCREEN_SHARE
+
+    def call() -> Any:
+        token = SCREEN_SHARE.set(level)
+        try:
+            return fn()
+        finally:
+            SCREEN_SHARE.reset(token)
+    return call
 
 
 class ConsentRequired(GhostdriverError):
@@ -566,6 +596,7 @@ class SessionManager:
         runner: Callable[[Callable[[], Any]], Any] | None = None,
         clipboard: bool = False,
         live_window: int = 0,
+        screen_share: bool = False,
     ) -> Session:
         """Open a session against `pid`, if it has been consented to.
 
@@ -602,6 +633,7 @@ class SessionManager:
             runner=runner,
             clipboard=clipboard,
             live_window=live_window,
+            screen_share=screen_share,
         )
         self._sessions[session.session_id] = session
         return session

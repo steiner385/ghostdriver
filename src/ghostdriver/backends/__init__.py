@@ -13,6 +13,7 @@ built on a machine that can measure it.
 """
 
 import sys
+from contextvars import ContextVar
 from typing import Any
 
 #: Every name a backend provides, grouped by what it is for. The Windows
@@ -55,6 +56,14 @@ CONTRACT: tuple[str, ...] = (
     # a foreground handle and nothing more
     "winapi",
 )
+
+
+#: How far the person's `screen_share` consent reaches for the backend call
+#: in progress (G#9): None (not given), "silent" (a window the person already
+#: picked may be captured), or "ask" (the picker may be put up). Set by
+#: `Session.run` inside the call, so it crosses a runner's thread with it.
+#: Not a CONTRACT name: a backend that captures without asking ignores it.
+SCREEN_SHARE: ContextVar[str | None] = ContextVar("screen_share", default=None)
 
 
 class AccessibilityUnavailable(RuntimeError):

@@ -315,14 +315,26 @@ def _correlate_frame(frame: WindowNode, pid: int) -> None:
         display.attribute(pid, by_name[0])
 
 
-def frame_xid_of(handle: int) -> int | None:
-    """The X window the tree correlated with the frame holding `handle`, if
-    it could -- the cheap route across the two identifier spaces."""
+def frame_handle_of(handle: int) -> int | None:
+    """The handle of the frame (top-level) holding `handle`, if known."""
     entry = _HANDLES.get(handle)
     if entry is None:
         return None
-    frame_path = entry.path[:2]
-    frame_handle = _BY_PATH.get(frame_path)
+    return _BY_PATH.get(entry.path[:2])
+
+
+def frame_size(frame_handle: int) -> tuple[int, int]:
+    """A frame's width and height, from AT-SPI. Its position on a Wayland
+    desktop is window-relative (W3); its size is real, and matches the
+    window the compositor draws (measured, issue 9)."""
+    left, top, right, bottom = _rect(_accessible(frame_handle))
+    return right - left, bottom - top
+
+
+def frame_xid_of(handle: int) -> int | None:
+    """The X window the tree correlated with the frame holding `handle`, if
+    it could -- the cheap route across the two identifier spaces."""
+    frame_handle = frame_handle_of(handle)
     if frame_handle is None:
         return None
     xid = _HANDLES[frame_handle].xid

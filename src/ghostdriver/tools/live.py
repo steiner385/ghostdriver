@@ -43,6 +43,29 @@ class _LiveCore(_ToolboxCore):
                 "watching -- and attach again with live=true.")
         return live_window, None
 
+    def _screen_share_or_error(self, screen_share: bool):
+        """`(granted, None)`, or `(False, error_dict)` when capture through
+        a picker is asked for where it cannot be had (G#9). A backend that
+        captures without asking anyone has no such route, and the flag would
+        authorise nothing there, so it is refused rather than ignored (D33)."""
+        if not screen_share:
+            return False, None
+        from ..backends import current
+
+        check = getattr(current().winapi, "screen_share_unavailable", None)
+        if check is None:
+            return False, _error(
+                ErrorKind.DENIED_BY_ENVIRONMENT,
+                "screen_share is capture through a picker the person answers, "
+                "for a GNOME Wayland desktop; this desktop captures a window "
+                "without asking, so there is nothing to consent to. Attach "
+                "without it.")
+        reason = check()
+        if reason:
+            return False, _error(ErrorKind.DENIED_BY_ENVIRONMENT,
+                                 f"screen_share is not available here: {reason}")
+        return True, None
+
     def _named_target(self, pid: int, process_name: str) -> tuple[str, dict]:
         """The name to list a target under, and the process name kept beside
         it when they differ. A Flatpak's a11y pid is its D-Bus proxy's, so
