@@ -9875,3 +9875,42 @@ tried yet.
 
 **Evidence.** `tests/linux_wayland_input_probe.py` and its output, in
 issue 13. Issue #13; D#111, D#215, D#225, G#9.
+
+### G#15. A Flatpak's a11y pid is mapped to its application through /proc, not XRes
+
+**What was measured.** This is W9, in the `ghostdriver-wayland` VM, with
+`org.gnome.Calculator` 51.1 from Flathub running native on Wayland. It has
+no X window, so D#101's XRes route cannot answer for it.
+
+- AT-SPI reports the app with the pid of its `xdg-dbus-proxy`, as D#101
+  found on X11.
+- The proxy's `bwrap` is reparented to systemd, so no parent chain reaches
+  the app.
+- The proxy takes its arguments through an fd, so its command line names
+  nothing.
+- The proxy listens on `/run/user/<uid>/.dbus-proxy/a11y-bus-proxy-XXXXXX`,
+  which is unique per instance. The instance's sandbox bind-mounts that
+  same file to `/run/flatpak/at-spi-bus`, visible in its `child-pid`'s
+  `mountinfo`.
+- `flatpak ps` maps the instance to its application. The real process is
+  the `child-pid`'s child.
+
+**Decision.** The route is the socket the proxy listens on, matched to the
+sandbox that binds it. Every step is a `/proc` read by the same user:
+- `/proc/<pid>/fd` socket inodes, looked up in `/proc/net/unix`;
+- `/proc/<child-pid>/mountinfo`;
+- `flatpak ps`.
+
+It needs no display and no XRes, so it serves Wayland and X11 alike. It is
+measured, not built. Building it into `descendants` aliases and consent by
+executable is Phase 2d.
+
+**Not covered.**
+- A Flatpak with no a11y proxy, for example one with direct
+  `--talk-name=org.a11y.Bus`.
+- Several instances of one application. The socket is per instance, so it
+  should still separate them, but that is unmeasured.
+
+**Evidence.** `tests/linux_flatpak_identity_probe.py` mapped a11y pid
+12008 (`xdg-dbus-proxy`) to instance 516748618, `org.gnome.Calculator`,
+real pid 12012. Issue #15; D#101.
