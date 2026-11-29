@@ -9764,3 +9764,64 @@ of being true once on the day it was taken.
   desktop a person had handed over.
 
 Issue #18; D#217, D#221, G#13.
+
+### G#11. On a Wayland desktop, the operator notice is a GNOME notification
+
+**What was seen.** `await_human` puts its ask on the person's screen for
+the length of the wait (D61). On Linux that is an override-redirect X
+window. On a Wayland desktop X is refused (D#215), so the notice's thread
+failed quietly. `show()` waited its 3s, and `notice_shown` was false.
+Nothing reached the person.
+
+**Measured** on dobby (GNOME 50.1, ubuntu mode), with the operator at the
+machine. Details are in issue 11.
+
+- `org.freedesktop.Notifications` is owned by the operator's own
+  gnome-shell. Its capabilities include `actions` and `persistence`.
+- AT-SPI's active frame was the same before the notification, 0.5s after
+  it, and at the end, in every run.
+- A notification with `urgency=critical`, `expire_timeout=0` and a `later`
+  action was seen as a popup. Two runs that also set `resident=true` were
+  never seen, in 60s and in 120s.
+- Clicking Later sent `ActivationToken`, then `ActionInvoked(id, "later")`,
+  then `NotificationClosed(id, 2)`. GNOME removes the notification once its
+  action is used.
+
+**Decision.** On a Wayland desktop, the Linux `OperatorNotice` posts that
+notification: critical, never expiring, with Later, and without
+`resident`. Its `hwnd` is the notification's id, and stays 0 when it could
+not be posted, so `notice_shown` claims nothing. `ActionInvoked` with
+`later` for that id sets `deferred`, which ends the wait with
+`deferred: true` (D67). That is why GNOME closing it on Later costs
+nothing. `close()` withdraws it. X11 desktops keep the override-redirect
+window.
+
+**Not chosen.**
+- An Xwayland override-redirect window, which is today's code pointed at
+  Xwayland. Whether it draws above native Wayland windows is unmeasured.
+  It would also be the one window this tool ever puts on a Wayland screen
+  outside the compositor's own rules.
+- A layer-shell surface. GNOME does not offer `wlr-layer-shell`.
+
+**Not covered.**
+- Whether a critical banner stays on screen for a long wait. One banner
+  was gone minutes later while its notification was still open, but the
+  operator was not watching closely, so it is unsettled.
+- Do Not Disturb, which hides banners by design. The notice still reports
+  `notice_shown: true` there, because it was posted. It cannot know
+  whether it was seen.
+- The person dismissing it without choosing Later: the wait goes on, and
+  the ask is no longer on screen.
+
+**Evidence.**
+- `tests/test_linux_notice_wayland.py`, with the bus stood in: the
+  notification's shape, Later deferring only for its own id, `close()`
+  withdrawing it, and an unpostable notice not reported as shown.
+- Live on dobby:
+  - the backend notice posted (id 229), left focus where it was, and was
+    withdrawn;
+  - `Toolbox.await_human(..., until_change=True)` against the GTK fixture
+    returned `deferred: true, notice_shown: true` 6.1s after the operator
+    clicked Later.
+
+Issue #11; D28, D61, D67, D#215.
