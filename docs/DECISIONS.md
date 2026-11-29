@@ -9825,3 +9825,53 @@ window.
     clicked Later.
 
 Issue #11; D28, D61, D67, D#215.
+
+### G#13. No pointer signal on GNOME Wayland, and X cannot name the front for an Xwayland client either
+
+**What was measured.** This is W5 and W8. The measurements ran in the
+`ghostdriver-wayland` VM on thready (cairnea/infra#87): Ubuntu 26.04, GNOME
+Shell 50.1, a Wayland session. The input was synthetic, from `ydotool`
+through uinput: 16 relative pointer moves and 4 Alt+Tabs. One GTK fixture
+ran native on Wayland and one on Xwayland. The probe is
+`tests/linux_wayland_input_probe.py`. Two runs agreed.
+
+**W5, the pointer.**
+- `org.freedesktop.a11y.PointerLocator.QueryPointer` answered AccessDenied,
+  there and on dobby. It is allowlisted, like `Shell.Screenshot` (G#9).
+- Its `PointerPositionChanged` signal: none.
+- AT-SPI `mouse:abs`, `mouse:rel` and `mouse:button` events: none.
+- `XQueryPointer` through Xwayland: one or two distinct positions in 50
+  samples, because X sees the pointer only while it is over an Xwayland
+  window.
+
+No non-invasive pointer signal exists on GNOME Wayland.
+
+**W8, X for X clients.**
+- While the Xwayland fixture held the front (by AT-SPI), X's
+  `_NET_ACTIVE_WINDOW` named it, `0xc00005`. That is right.
+- While the native Wayland fixture held the front, X still named that
+  Xwayland fixture, or an unnamed mutter window, `0x200003`.
+
+X does not say "nothing of mine is in front". It names the last X window
+that had focus, which is a confident wrong answer.
+
+**Decision.** Nothing in the code changes; both measurements confirm what
+was built.
+- The interference watch on Wayland stays as D#225 built it: it watches
+  the front alone and reports `interference_unwatched` for the pointer.
+- D#215's blanket refusal of X-sourced desktop state stays. "X for X
+  clients only" cannot answer the foreground, because the question that
+  matters, whether a Wayland window took it, is exactly the one X gets
+  wrong.
+- Live actuation (D#111) stays refused on Wayland. Its guard reads the
+  pointer before each keystroke, and nothing here can supply it.
+
+**The VM.** This is the first measurement taken without a person at a
+desktop. W5 and W8 need the pointer and the focus to move, and on dobby
+they waited on the operator to move them. `ydotool` input is real
+hardware input as far as the compositor knows, so it should also be able
+to answer portal pickers and notification buttons. That has not been
+tried yet.
+
+**Evidence.** `tests/linux_wayland_input_probe.py` and its output, in
+issue 13. Issue #13; D#111, D#215, D#225, G#9.
