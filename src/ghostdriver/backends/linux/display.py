@@ -93,7 +93,10 @@ def _open(display_name: str | None) -> Any:
 
     try:
         return display.Display(display_name)
-    except (error.DisplayNameError, error.DisplayConnectionError) as exc:
+    # The third is the server closing the connection during setup: a
+    # nested Xwayland whose shell has just died does that (issue 5).
+    except (error.DisplayNameError, error.DisplayConnectionError,
+            error.ConnectionClosedError) as exc:
         raise AccessibilityUnavailable(
             f"cannot open the X display: {exc}. This backend reads "
             "the window manager over X, so it needs a DISPLAY "
