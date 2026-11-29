@@ -118,6 +118,24 @@ def _is_xwayland(owner: str) -> bool:
 session_type.register_server_probe(_is_xwayland)
 
 
+def child_environ() -> dict[str, str]:
+    """The environment for an X tool this backend starts (`convert`): this
+    process's own, with the current claimant's `DISPLAY` and `XAUTHORITY`.
+
+    Connections in this process are routed per claimant (`_connect`), but a
+    child reads the ambient environment, which is the operator's. Inside a
+    hidden desktop that sent `convert` to `:0` for `:2`'s window: a 20s
+    timeout for `capture`, and 0.0 ("paints nothing") for `ink_fraction`,
+    measured on dobby (W6).
+    """
+    env = dict(os.environ)
+    registered = desktop_claim.environment_for(desktop_claim.effective_owner())
+    for key in ("DISPLAY", "XAUTHORITY"):
+        if key in registered:
+            env[key] = registered[key]
+    return env
+
+
 def _connect(owner: str) -> Any:
     """The cached connection for `owner`, opened on first use."""
     with _LOCK:

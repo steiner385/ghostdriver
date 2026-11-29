@@ -30,7 +30,7 @@ from __future__ import annotations
 import subprocess
 from typing import Any
 
-from . import protection, session_type
+from . import display, protection, session_type
 from .deadline import call_with_deadline
 from .tree import _accessible, frame_xid_of
 
@@ -199,6 +199,7 @@ def capture_xid(
         done = subprocess.run(
             ["convert", f"x:{xid}", *crop, "png:-"],
             capture_output=True, timeout=20, check=False,
+            env=display.child_environ(),
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise CaptureError(f"the capture command failed: {exc}") from exc
@@ -311,6 +312,7 @@ def ink_fraction_xid(xid: int, *,
         done = subprocess.run(
             ["convert", f"x:{xid}", *crop, "-resize", "128x128>", "ppm:-"],
             capture_output=True, timeout=20, check=False,
+            env=display.child_environ(),
         )
     except (OSError, subprocess.TimeoutExpired):
         return 0.0
