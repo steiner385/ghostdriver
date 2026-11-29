@@ -338,11 +338,16 @@ The Linux backend differs from Windows in these ways:
   `set_value` work, with focus left where the operator had it, which was
   measured on GNOME 50. Macro replay and workflow runs work too: their
   watch reads focus from AT-SPI, and their result says that pointer
-  movement was not watched (D#225). Still refused there: `capture`,
-  `restore`, the minimized strategy and live actuation, because Wayland
-  cannot report minimized state or the pointer (D#215, D#221). A modal blocks the whole
-  application, since Wayland does not say which window it holds. The plan
-  for the rest is `docs/superpowers/plans/2026-10-09-wayland-support.md`.
+  movement was not watched (D#225). `capture` works there only in a
+  session attached with `screen_share=true`, the person's consent given
+  once per session: on GNOME the first capture of each window shows them
+  a picker to choose it, the pick is checked against the window's size,
+  and later captures of that window are silent (G#9). Still refused there:
+  `capture` without that consent, `restore`, the minimized strategy and
+  live actuation, because Wayland cannot report minimized state or the
+  pointer (D#215, D#221). A modal blocks the whole application, since
+  Wayland does not say which window it holds. The plan for the rest is
+  `docs/superpowers/plans/2026-10-09-wayland-support.md`.
 - **The hidden desktop is a headless GNOME Shell.** GNOME 50 removed
   `gnome-shell --x11`, so the nested desktop runs `gnome-shell --headless
   --wayland` and the target is an X client of its Xwayland (D#217). It needs

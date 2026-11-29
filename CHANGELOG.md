@@ -13,8 +13,24 @@ Each entry says what changed for someone using the tool. The reasons are in
 - `physical_rect` is `null`, not a wrong number, for a rectangle on such a
   monitor (G#3).
 
+### Linux backend
+
+- `capture` and `read`'s ink check inside a hidden desktop photograph the
+  hidden desktop's window. They used to ask the operator's display for it,
+  time out, and report "paints nothing" (G#7).
+- On a GNOME Wayland desktop, `capture` works in a session attached with
+  `screen_share=true`, through the ScreenCast portal. The first capture of
+  each window of the target shows the person a picker; the pick is checked
+  against the window's size, and later captures of that window are silent.
+  Only `capture` may put the picker up; a `read` that wants pixels from a
+  window not yet picked reports `ink: null`. Without the flag, capture on a
+  Wayland desktop is refused as before (G#9).
+
 ### Tools
 
+- `attach` takes `screen_share`, the person's consent to capture through a
+  picker, refused where capture needs no consent (Windows, X11) or where the
+  portal route is unavailable (G#9).
 - `click` results, and so the trace, carry `posted_point`: the window and
   client point a posted click is aimed at, and its screen point (G#3).
 
