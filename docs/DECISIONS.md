@@ -9440,3 +9440,46 @@ thread's awareness is restored (`env: windows`).
 `tests/test_posted_point_and_physical_rect.py` covers `physical_rect`'s
 null and `posted_point` with the backend stood in (`env: any`). Issue #3;
 D33, D53, D73, D#249, D#257.
+
+### G#7. An X tool started for a hidden desktop is given that desktop's display
+
+**What was seen.** This is W6's first half, on dobby (GNOME 50.1, Wayland),
+against the GTK fixture in a hidden desktop whose Xwayland was `:2`.
+`capture_window` timed out after 20s. `capture_xid` starts
+`convert x:<xid>` with this process's environment, which holds the
+operator's `DISPLAY=:0`, so it asked `:0` for `:2`'s window.
+`ink_fraction_xid` takes the same route and returned `0.0`, which reads as
+"paints nothing", after the same wait. The same command given the nested
+`DISPLAY` and `XAUTHORITY` returned the fixture's 520x540 frame in 0.03s.
+The picture showed the fixture as drawn, with nothing on the operator's
+screen.
+
+Connections this process opens were already routed per claimant
+(`display._connect`, D#40f, #217). A process it starts reads the ambient
+environment, and nothing routed that.
+
+**Decision.** `display.child_environ()` is the ambient environment with the
+current claimant's `DISPLAY` and `XAUTHORITY` put over it. Both `convert`
+calls pass it. Outside a hidden desktop it is the ambient environment
+unchanged, so nothing on the operator's own desktop changes.
+
+**Not covered.** The clipboard tools (`xclip`, `wl-paste`, `wl-copy`) still
+read the ambient environment. Inside a hidden desktop that is the
+operator's clipboard, not the nested one a target's own Copy writes to.
+Whether that is wrong depends on what the copy route is for there, so it
+is left as a question, not fixed by analogy. The other half of W6,
+capture on the person's own Wayland desktop, is unchanged and still
+refused (D#215). Measured on dobby, without any dialog:
+`org.gnome.Shell.Screenshot.Screenshot` and
+`org.gnome.Shell.Introspect.GetWindows` both answer AccessDenied. The
+remaining routes, the Screenshot and ScreenCast portals and Mutter's own
+`org.gnome.Mutter.ScreenCast` (version 4, on the session bus), each put a
+dialog or a sharing indicator on the person's screen, so they are measured
+with the person present.
+
+**Evidence.** `tests/test_hidden_desktop_capture.py` (`env: any`):
+capture and ink inside a hidden desktop ask its display, and capture on
+the operator's desktop asks the operator's. On dobby, live, through
+`current().capture_window` inside `HiddenDesktop.run`: 520x540 in 0.03s,
+and `ink_fraction` 0.796 for the whole frame. Issue #7; D46, D66, D#40f,
+D#215, D#217.
