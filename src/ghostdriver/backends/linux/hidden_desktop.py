@@ -69,6 +69,7 @@ import time
 from collections.abc import Callable
 from typing import TypeVar
 
+from .. import AccessibilityUnavailable
 from . import desktop_claim, display
 
 T = TypeVar("T")
@@ -83,6 +84,15 @@ POLL_S = 0.1
 
 #: The size of the nested desktop's one virtual monitor.
 VIRTUAL_MONITOR = "1280x800"
+
+#: The shell's Wayland display name. It binds `$XDG_RUNTIME_DIR/<name>`,
+#: and the runtime is private to this desktop, so the name needs to be
+#: unique nowhere and is kept short: it carried the pid and the desktop's
+#: name, and under a long TMPDIR that overflowed `sun_path` (issue 5).
+WAYLAND_DISPLAY_NAME = "gd"
+
+#: `sun_path` in `struct sockaddr_un` on Linux, including its NUL.
+SUN_PATH_MAX = 108
 
 _PUBLIC_DISPLAY = re.compile(r"Using public X11 display (:\d+)")
 
@@ -410,6 +420,9 @@ class HiddenDesktop:
         self.pid: int = 0
         self._env: dict[str, str] = {}
         self._procs: list[subprocess.Popen] = []
+        #: The headless shell, also in `_procs`; kept by name so the window
+        #: manager wait can tell "not up yet" from "died" (issue 5).
+        self._shell: subprocess.Popen | None = None
         self._target: subprocess.Popen | None = None
         self._bus_pid: int | None = None
         self._runtime: str | None = None
@@ -523,18 +536,30 @@ class HiddenDesktop:
         measured on linux-host-a against the GTK fixture.
         """
         assert self._runtime is not None
+        socket = os.path.join(self._runtime, WAYLAND_DISPLAY_NAME)
+        if len(os.fsencode(socket)) + 1 > SUN_PATH_MAX:
+            # Mutter logs its X display first and only then fails to bind
+            # this, so past here the failure would read as a reset X
+            # connection rather than as this (issue 5).
+            raise Unsupported(
+                f"the nested shell's Wayland socket {socket} is longer than "
+                f"a Unix socket path can be ({SUN_PATH_MAX} bytes with its "
+                "terminator). The runtime directory is made under TMPDIR; "
+                "point TMPDIR at a shorter directory."
+            )
         log_path = os.path.join(self._runtime, "gnome-shell.log")
         env = self._base_env(bus_address)
         with open(log_path, "w") as log:
             proc = subprocess.Popen(
                 _scoped(["gnome-shell", "--headless", "--wayland",
                          "--virtual-monitor", VIRTUAL_MONITOR,
-                         "--wayland-display", f"ghostdriver-{os.getpid()}-{self.name}"],
+                         "--wayland-display", WAYLAND_DISPLAY_NAME],
                         self._slice, env),
                 env=_operator_env(env) if self._slice else env,
                 stdout=subprocess.DEVNULL, stderr=log, start_new_session=True,
             )
         self._procs.append(proc)
+        self._shell = proc
         deadline = time.monotonic() + STARTUP_TIMEOUT_S
         while time.monotonic() < deadline:
             with open(log_path) as log:
@@ -577,18 +602,41 @@ class HiddenDesktop:
 
     def _await_window_manager(self) -> None:
         """The shell manages its Xwayland's clients (D75's reason for a WM:
-        `_NET_CLIENT_LIST` and `_NET_ACTIVE_WINDOW` come from it)."""
+        `_NET_CLIENT_LIST` and `_NET_ACTIVE_WINDOW` come from it).
+
+        A readiness poll, so a display that does not answer yet is waited
+        for. A shell that has exited is not: it announced its X display
+        before it failed, and its log says why (issue 5)."""
         deadline = time.monotonic() + STARTUP_TIMEOUT_S
+        last: AccessibilityUnavailable | None = None
         with desktop_claim.desktop(self.name):
             while time.monotonic() < deadline:
-                if display.wm_present():
-                    return
+                if self._shell is not None and self._shell.poll() is not None:
+                    raise Unsupported(
+                        f"the nested shell exited ({self._shell.returncode}) "
+                        f"before it managed its Xwayland. Its log ends: "
+                        f"{self._shell_log_tail()}"
+                    )
+                try:
+                    if display.wm_present():
+                        return
+                except AccessibilityUnavailable as exc:
+                    last = exc
                 time.sleep(POLL_S)
         raise Unsupported(
             f"the nested shell did not manage its Xwayland within "
             f"{STARTUP_TIMEOUT_S:.0f}s; without a window manager this "
             "display cannot answer top_level_windows or restore_process"
+            + (f". The last connection attempt: {last}" if last else "")
         )
+
+    def _shell_log_tail(self) -> str:
+        assert self._runtime is not None
+        try:
+            with open(os.path.join(self._runtime, "gnome-shell.log")) as log:
+                return log.read()[-400:]
+        except OSError as exc:
+            return f"(unreadable: {exc})"
 
     def run(self, fn: Callable[[], T]) -> T:
         """Run `fn` with every backend call inside it recognised as this

@@ -308,3 +308,143 @@ def test_a_runtime_directory_named_for_a_dead_owner_is_swept_however_new(monkeyp
     assert hidden_desktop._reap_abandoned_runtimes("gd-y-", root=str(tmp_path)) == [
         str(tmp_path / dead)]
     assert [p.name for p in tmp_path.iterdir()] == [mine]
+
+
+class _Started(Exception):
+    """Raised by a fake `Popen`, so a test reads the shell's argv and stops."""
+
+
+def _shell_argv(monkeypatch, instance, runtime):
+    """The argv `_start_shell` would launch, read without launching it."""
+    from ghostdriver.backends.linux import hidden_desktop
+    instance._runtime = str(runtime)
+    seen = []
+
+    def fake_popen(argv, **kwargs):
+        seen.append(argv)
+        raise _Started
+    monkeypatch.setattr(hidden_desktop.subprocess, "Popen", fake_popen)
+    with pytest.raises(_Started):
+        instance._start_shell("unix:path=/b")
+    return seen[0]
+
+
+def test_the_wayland_socket_fits_whatever_the_desktop_is_called(monkeypatch, tmp_path):
+    """The shell binds `$XDG_RUNTIME_DIR/<--wayland-display>`, and `sun_path`
+    holds 108 bytes with its NUL. The name carried the pid and the desktop's
+    name, so the `launch` tool's `ghostdriver-<8 hex>` desktop overflowed
+    under a 75-byte runtime -- measured on dobby, whose TMPDIR is long
+    (issue 5). The runtime is private to one desktop, so the name needs
+    neither to be unique."""
+    from ghostdriver.backends.linux import hidden_desktop
+    # The length measured on dobby, where the default name fit by 2 bytes.
+    runtime = tmp_path / ("r" * max(1, 75 - len(str(tmp_path)) - 1))
+    runtime.mkdir()
+    instance = hidden_desktop.HiddenDesktop(name="ghostdriver-" + "a" * 40)
+    argv = _shell_argv(monkeypatch, instance, runtime)
+    name = argv[argv.index("--wayland-display") + 1]
+    assert instance.name not in name
+    assert str(os.getpid()) not in name
+    assert len(os.fsencode(os.path.join(str(runtime), name))) + 1 <= 108
+
+
+def test_a_runtime_too_long_for_the_socket_is_refused_before_the_shell_starts(
+        monkeypatch, tmp_path):
+    """Refused with the path, before anything is started, rather than met as
+    an X connection the dying shell's Xwayland resets (issue 5)."""
+    from ghostdriver.backends.linux import hidden_desktop
+    runtime = tmp_path / ("r" * 120)
+    runtime.mkdir()
+    instance = hidden_desktop.HiddenDesktop(name="hd-long")
+    instance._runtime = str(runtime)
+    monkeypatch.setattr(hidden_desktop.subprocess, "Popen",
+                        lambda *a, **k: pytest.fail("the shell was started"))
+    with pytest.raises(hidden_desktop.Unsupported) as refused:
+        instance._start_shell("unix:path=/b")
+    assert "108" in str(refused.value)
+    assert str(runtime) in str(refused.value)
+
+
+class _Exited:
+    """A shell process that has already exited."""
+    returncode = 1
+
+    def poll(self):
+        return self.returncode
+
+
+def test_a_shell_that_died_is_reported_with_its_log_not_as_a_connection_error(
+        monkeypatch, tmp_path):
+    """Mutter announces its X display before it binds its Wayland socket, so
+    a shell that then aborts was taken as ready, and the first X call met a
+    reset connection. The wait now asks whether the shell is still there,
+    and says what it logged (issue 5)."""
+    from ghostdriver.backends import AccessibilityUnavailable
+    from ghostdriver.backends.linux import display, hidden_desktop
+    (tmp_path / "gnome-shell.log").write_text(
+        "libmutter-ERROR **: 10:14:49.529: Failed to create_socket\n")
+    instance = hidden_desktop.HiddenDesktop(name="hd-dead")
+    instance._runtime = str(tmp_path)
+    instance._shell = _Exited()
+
+    def unreachable():
+        raise AccessibilityUnavailable("cannot open the X display: reset")
+    monkeypatch.setattr(display, "wm_present", unreachable)
+    with pytest.raises(hidden_desktop.Unsupported) as refused:
+        instance._await_window_manager()
+    assert "Failed to create_socket" in str(refused.value)
+
+
+class _Running:
+    returncode = None
+
+    def poll(self):
+        return None
+
+
+def test_a_display_not_answering_yet_is_waited_for_not_fatal(monkeypatch, tmp_path):
+    """The wait is a readiness poll: one failed connection while the shell
+    is alive is "not yet", not the answer."""
+    from ghostdriver.backends import AccessibilityUnavailable
+    from ghostdriver.backends.linux import display, hidden_desktop
+    monkeypatch.setattr(hidden_desktop, "POLL_S", 0)
+    instance = hidden_desktop.HiddenDesktop(name="hd-slow")
+    instance._runtime = str(tmp_path)
+    instance._shell = _Running()
+    answers = iter([AccessibilityUnavailable("not yet"), True])
+
+    def wm_present():
+        got = next(answers)
+        if isinstance(got, Exception):
+            raise got
+        return got
+    monkeypatch.setattr(display, "wm_present", wm_present)
+    instance._await_window_manager()
+
+
+def test_a_connection_the_server_closes_is_unavailable_not_a_raw_xlib_error(monkeypatch):
+    """`_open` named two of Xlib's three connect failures. The third, the
+    server closing the connection during setup, reached the caller as a raw
+    `Xlib.error.ConnectionClosedError` (D10). A stand-in Xlib, so this runs
+    where Xlib is not installed."""
+    import sys
+    import types
+
+    from ghostdriver.backends import AccessibilityUnavailable
+    from ghostdriver.backends.linux import display
+
+    error = types.ModuleType("Xlib.error")
+    for name in ("DisplayNameError", "DisplayConnectionError", "ConnectionClosedError"):
+        setattr(error, name, type(name, (Exception,), {}))
+    xdisplay = types.ModuleType("Xlib.display")
+
+    def closed(name):
+        raise error.ConnectionClosedError("Display connection closed by server")
+    xdisplay.Display = closed
+    xlib = types.ModuleType("Xlib")
+    xlib.display, xlib.error = xdisplay, error
+    monkeypatch.setitem(sys.modules, "Xlib", xlib)
+    monkeypatch.setitem(sys.modules, "Xlib.display", xdisplay)
+    monkeypatch.setitem(sys.modules, "Xlib.error", error)
+    with pytest.raises(AccessibilityUnavailable):
+        display._open(":2")

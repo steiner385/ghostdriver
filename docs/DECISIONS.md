@@ -9580,3 +9580,66 @@ sharing indicator is up for a fraction of a second, not for the session.
   - `capture(locator='name="Apply" index=1')`: silent, cropped to 486x24.
 
 Issue #9; D33, D46, D66, D#111, D#215, G#7.
+
+### G#5. The hidden desktop's Wayland socket has a short, fixed name, and a shell that died says so
+
+**What was seen.** On dobby (GNOME 50.1, Wayland), every test in
+`tests/test_linux_hidden_desktop.py` errored at setup with a raw
+`Xlib.error.ConnectionClosedError` (connection reset by peer), and once
+with "connection refused". The shell's own log said why, and teardown
+deleted the log:
+
+```
+WL: error: socket path "/home/tony/.cache/claude-tmp/ghostdriver-desktop-3422852_31094408_qdddjtku/ghostdriver-3422852-ghostdriver-test" plus null terminator exceeds 108 bytes
+libmutter-ERROR: Failed to create_socket
+```
+
+The shell binds `$XDG_RUNTIME_DIR/<--wayland-display>`. The runtime is a
+`mkdtemp` under `TMPDIR`, 75 bytes there. The name was
+`ghostdriver-<pid>-<desktop name>`. `sun_path` holds 108 bytes, NUL
+included. The probe's `ghostdriver-test` made 111 bytes, and the default
+name fit at 106. The `launch` tool names its desktops `ghostdriver-<8 hex>`,
+so it failed the same way on any host whose runtime path was over about 71
+bytes. On linux-host-a the runtime is under `/tmp`, which is short, so the
+failure was never seen there.
+
+Three things hid it. Mutter logs "Using public X11 display :N" *before* it
+binds the Wayland socket, so `_start_shell` took a shell that was about to
+abort as ready. `_await_window_manager` let the first failed connection
+escape instead of noticing the shell had gone. And `display._open`
+translated `DisplayNameError` and `DisplayConnectionError` but not
+`ConnectionClosedError`, so a raw Xlib exception reached the caller (D10).
+
+**Decision.** The display name is the constant `gd`. The runtime directory
+is private to one desktop, so the name needs no pid or desktop name to be
+unique. The socket path is checked before the shell starts. When it cannot
+fit, the refusal names the path and says to shorten `TMPDIR`. The window
+manager wait is a readiness poll: a connection that fails while the shell
+is alive is "not yet", and a shell that has exited is reported with the
+tail of its log. `_open` maps `ConnectionClosedError` the way it maps the
+other two.
+
+The probe's "an operator call is refused while the claim holds" check
+called `display.client_windows()`. On a Wayland host the Wayland guard
+(D#215) refuses that call before the claim is consulted. It is still a
+refusal that says why, but not the claim's. The probe now asks the AT-SPI
+choke point too, `tree._applications()`, where the claim is what refuses
+on every host. It accepts either refusal from the X one.
+
+**Not chosen.** Making the runtime directory under `/tmp` or
+`/run/user/<uid>` regardless of `TMPDIR`. A caller who sets `TMPDIR` has
+said where temporary files go, and both reapers already look there. A
+short name leaves over 30 bytes of room under the path measured here.
+
+**Also fixed.** `tests/test_linux_capture_bridge.py` read the host's
+session type, so its uncorrelated-frame test met the Wayland refusal on a
+Wayland host instead of the X route it checks. It now pins X11.
+
+**Evidence.** `tests/test_hidden_desktop_lifecycle.py` (`env: any`): the
+socket fits under a 75-byte runtime whatever the desktop is called, an
+over-long runtime is refused before the shell starts, a dead shell is
+reported with its log, a display not answering yet is waited for, and a
+closed connection is `AccessibilityUnavailable`. On dobby, live:
+`tests/test_linux_hidden_desktop.py` 6/6 with the probe's own
+`ghostdriver-test` name under the 75-byte runtime. Issue #5; D10, D#215,
+D#217.

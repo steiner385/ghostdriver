@@ -71,6 +71,7 @@ def test_the_operators_own_call_refuses_while_the_claim_holds(report):
     reaching for the operator's own desktop instead of this one, in the
     same process, is told why rather than answered wrong."""
     assert report["operator_call_refused"] is True
+    assert report["operator_x_call_refused"] is True
 
 
 def test_launch_starts_the_fixture_and_the_tree_finds_it_through_run(report):

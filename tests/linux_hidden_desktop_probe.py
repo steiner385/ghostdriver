@@ -19,7 +19,13 @@ import time
 
 def main() -> int:
     from ghostdriver.backends import current
-    from ghostdriver.backends.linux import desktop_claim, display, hidden_desktop
+    from ghostdriver.backends.linux import (
+        desktop_claim,
+        display,
+        hidden_desktop,
+        session_type,
+        tree,
+    )
 
     report: dict = {}
 
@@ -34,11 +40,20 @@ def main() -> int:
     except desktop_claim.AlreadyClaimed:
         report["second_hidden_desktop_refused"] = True
 
+    # Both choke points `claim()` guards. The AT-SPI one is the claim's on
+    # every host. The X one, on a Wayland host, meets the Wayland guard
+    # first (#215), which is also a refusal that says why, so either counts
+    # there -- what must not happen is an answer (issue 5).
     try:
-        display.client_windows()
+        tree._applications()
         report["operator_call_refused"] = False
     except desktop_claim.AlreadyClaimed:
         report["operator_call_refused"] = True
+    try:
+        display.client_windows()
+        report["operator_x_call_refused"] = False
+    except (desktop_claim.AlreadyClaimed, session_type.X11Only):
+        report["operator_x_call_refused"] = True
 
     pid = instance.launch(
         [sys.executable, "-m", "tests.fixtureapp_gtk", "--quit-after", "60000"]

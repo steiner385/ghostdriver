@@ -120,9 +120,15 @@ def captures(monkeypatch):
 
     `capture_xid` is the seam below the question these tests ask: what is
     under test is which window gets photographed, not the photograph.
+
+    The session is pinned to X11, because these tests are about the X
+    route. Left to the host, the uncorrelated case read the Wayland refusal
+    instead on a Wayland desktop. That refusal is right there, and
+    `test_wayland_guard.py` covers it.
     """
     from ghostdriver.backends.linux import reading
 
+    monkeypatch.setenv("XDG_SESSION_TYPE", "x11")
     seen = []
 
     def record(xid, *, region=None):
