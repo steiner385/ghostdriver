@@ -85,7 +85,12 @@ def commit_value(handle: int, text: str, *, live_window: int,
     committing it (D#102), which is why this is one operation and reports as
     one tier -- the rung that actually reached the application is the Enter.
     """
-    wayland = session_type.display_server() == "wayland"
+    # Asked only when a platform default is wanted: a caller that injects
+    # every step never touches the desktop. Asking eagerly probed X on a host
+    # with no session environment, which on Windows CI has no Xlib.
+    needs_default = (active is _DEFAULT or cursor is _DEFAULT or enter is None
+                     or (focused is None and focus is None))
+    wayland = needs_default and session_type.display_server() == "wayland"
     if active is _DEFAULT:
         active = _front_frame if wayland else display.active_window
     if cursor is _DEFAULT:

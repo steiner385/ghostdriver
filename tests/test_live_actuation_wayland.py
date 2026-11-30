@@ -106,3 +106,17 @@ def test_a_withheld_element_is_verified_by_confirmation_not_by_its_empty_read():
     assert element_shows(lambda: "", "0.2", lambda: None) is False  # no answer is no match
     assert element_shows(lambda: "0.1", "0.2", lambda: True) is False  # a real read wins
     assert element_shows(lambda: "", "", lambda: False) is True
+
+
+def test_a_caller_that_injects_every_step_never_asks_the_desktop(monkeypatch):
+    """Windows CI has no Xlib, and asking the session type with no session
+    environment probes X. A fully injected commit must not ask at all."""
+    live = _live()
+    from ghostdriver.backends.linux import session_type
+
+    def no_desktop(*a, **k):
+        raise AssertionError("asked the desktop")
+    monkeypatch.setattr(session_type, "display_server", no_desktop)
+    assert live.commit_value(
+        99, "0.2", live_window=1, active=lambda: 1, cursor=lambda: (0, 0),
+        write=lambda h, t: True, focus=lambda h: True, enter=lambda: True) is True
