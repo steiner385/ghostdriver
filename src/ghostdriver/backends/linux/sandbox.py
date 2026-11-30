@@ -20,8 +20,11 @@ a proxy, or a proxy no instance claims, is answered None, never guessed.
 Neither link trusts what a process says about itself (security review):
 the proxy is known by the image it runs (`/proc/<pid>/exe`), not by `comm`,
 which any process may set. Its socket is matched by its full path under
-the runtime directory, which only one process can be bound to, not by a
-basename any process could copy elsewhere.
+the runtime directory, not by a basename any process could copy elsewhere.
+And the file at that path must be the very file the instance has mounted
+(same device and inode, seen through `/proc/<child-pid>/root`): a process
+that unlinked the instance's socket and bound its own at the same path made
+a new inode, which the sandbox does not have.
 """
 
 from __future__ import annotations
@@ -65,8 +68,11 @@ def identify(pid: int, *, proc: str = "/proc", runtime: str | None = None,
     runtime = runtime or f"/run/user/{os.getuid()}"
     for instance, app_id, child in _instances(runtime):
         bound = _a11y_bind(child, proc)
+        if bound is None:
+            continue
         # The mount's root is relative to the runtime tmpfs it came from.
-        if bound and os.path.normpath(f"{runtime}/{bound}") in listening:
+        path = os.path.normpath(f"{runtime}/{bound}")
+        if path in listening and _same_file(path, f"{proc}/{child}/root{A11Y_MOUNT}"):
             return Sandbox(app_id=app_id, instance=instance,
                            real_pids=tuple(_descendants(child, proc)))
     return None
@@ -78,6 +84,16 @@ def _read(path: str) -> str:
             return f.read()
     except OSError:
         return ""
+
+
+def _same_file(a: str, b: str) -> bool:
+    """Whether two paths name one file. Unreadable is not the same (fail
+    closed)."""
+    try:
+        first, second = os.stat(a), os.stat(b)
+    except OSError:
+        return False
+    return (first.st_dev, first.st_ino) == (second.st_dev, second.st_ino)
 
 
 def _listening(pid: int, proc: str) -> set[str]:
@@ -97,9 +113,13 @@ def _listening(pid: int, proc: str) -> set[str]:
             inodes.add(found.group(1))
     paths = set()
     for line in _read(f"{proc}/net/unix").splitlines()[1:]:
-        fields = line.split()
-        if len(fields) >= 8 and fields[6] in inodes:
-            paths.add(fields[7])
+        # The path is everything after the seventh field. A path with
+        # whitespace in it is not one this module will match on.
+        fields = line.split(None, 7)
+        if len(fields) == 8 and fields[6] in inodes:
+            path = fields[7].rstrip("\n")
+            if not any(c.isspace() for c in path):
+                paths.add(path)
     return paths
 
 

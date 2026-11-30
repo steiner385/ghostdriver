@@ -9945,9 +9945,15 @@ a security review of the first version, which trusted both.
 - The proxy is known by the image it runs (`/proc/<pid>/exe` among the
   paths distributions install it at), not by `comm`, which any process may
   set.
-- Its socket is matched by the full path under the runtime directory,
-  which only one process can be bound to, not by a basename any process
-  could copy elsewhere.
+- Its socket is matched by the full path under the runtime directory, not
+  by a basename any process could copy elsewhere.
+- The file at that path must be the very file the instance has mounted:
+  the same device and inode, seen through `/proc/<child-pid>/root`. A
+  process that unlinked the socket and bound its own at the same path made
+  a new inode, which the sandbox does not have. Measured equal in the VM,
+  `dev=62 ino=282` on both sides.
+- `/proc/net/unix` is parsed with the path as the whole remainder, and a
+  path containing whitespace is never matched.
 
 Without this, a same-user process that renamed itself and bound a
 copycat socket would have borrowed a standing-approved application's
