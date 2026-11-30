@@ -9712,3 +9712,55 @@ to Wayland.
   - GTK4 fixture: declined.
 
 Issue #16; D9, D28, D#34b, D#102, D#111, G#13, G#15.
+
+### G#18. Wayland live tests run unattended, in a VM restored to a clean snapshot
+
+**What was wrong.** The Wayland tests that take a desktop over and drive
+real input are gated behind `GHOSTDRIVER_LIVE_WAYLAND=1`. Only a person who
+has handed their own desktop over may set it. So they ran rarely, and a
+measurement that needed the pointer or the focus to move waited on someone
+moving them. On 2026-11-29 that was W10, run four times on dobby because
+the operator was busy elsewhere. W5 and W8 could not be run on dobby at all.
+
+**Decision.** The `ghostdriver-wayland` VM on thready is the place these
+tests run (cairnea/infra `hosts/thready/ghostdriver-vm`). It is a GNOME
+Shell 50.1 Wayland session, the same as dobby, with `ydotoold` for input
+the compositor treats as real hardware. Nobody uses its desktop, so taking
+it over is always allowed.
+
+`python -m tests.wayland_vm` does four things, run from any machine with
+SSH to thready:
+1. It restores the VM's `clean` snapshot, so every run starts from the same
+   desktop. `--reuse` skips this.
+2. It copies the tree in.
+3. It runs the live set inside the session with `GHOSTDRIVER_LIVE_WAYLAND=1`
+   and `GHOSTDRIVER_WAYLAND_VM=inside`.
+4. It returns pytest's exit code and the log.
+
+`tests/conftest.py`'s `in_wayland_vm` gates on the second variable, which
+only the runner sets. A test that drives input therefore cannot run on a
+person's machine by accident.
+
+New Wayland measurements go in `tests/test_wayland_vm_live.py` as tests,
+each doing its work in its own probe process. They are not one-off scripts:
+a measurement written down this way is re-checked on every run, instead
+of being true once on the day it was taken.
+
+**Not chosen.**
+- A nested headless shell on the developer's own machine. D#217 measured
+  that injected input could give focus once there and never move it again.
+- CI. The VM is reached over SSH through thready, which CI runners cannot
+  reach. Whether it should be is a separate decision.
+
+**Evidence.**
+- `tests/test_wayland_vm_live.py` holds the fixture's self-test: the
+  session is Wayland, AT-SPI reaches native-Wayland GTK apps, and `ydotool`
+  Alt+Tab moves the front.
+- `tests/test_wayland_vm_runner.py` (`env: any`) checks what the runner
+  ships and runs.
+- Live: restore to a ready session took 57s and 62s. Each of three runs
+  (two fresh, one `--reuse`) passed 14/14: the self-test plus
+  `tests/test_linux_wayland_live.py`, W1–W4, which until now ran only on a
+  desktop a person had handed over.
+
+Issue #18; D#217, D#221, G#13.

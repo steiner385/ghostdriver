@@ -98,6 +98,8 @@ runs a headless `gnome-shell --wayland` instead (D#217).
 
 **Live actuation on Wayland (G#16):** `attach(live=true)` works, guarded on the foreground alone (there is no pointer, G#13). The Enter goes through Mutter's RemoteDesktop, which needs no dialog and shows "Stop Screen Sharing" while it runs, and only after the field confirms focus.
 
+**Running the Wayland live tests (G#18):** `python -m tests.wayland_vm` restores the `ghostdriver-wayland` VM to a clean snapshot, copies the tree in, and runs `tests/test_linux_wayland_live.py` and `tests/test_wayland_vm_live.py` inside its GNOME Wayland session. Nobody needs to hand a desktop over. Pass pytest arguments after `--`; `--reuse` skips the restore. New Wayland measurements go in `tests/test_wayland_vm_live.py`.
+
 So on a Wayland desktop `snapshot`, `top_level_state` and
 `blocking_ancestor` come from AT-SPI, and tier-1 actions work: through the
 MCP tools, with another application at the front, `click` and `set_value`

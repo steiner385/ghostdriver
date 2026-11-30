@@ -1,5 +1,6 @@
 import ctypes
 import functools
+import os
 import subprocess
 import sys
 import threading
@@ -51,6 +52,15 @@ on_windows = pytest.mark.skipif(
 
 on_linux = pytest.mark.skipif(
     not sys.platform.startswith("linux"), reason="Linux backend test"
+)
+
+#: Inside the `ghostdriver-wayland` VM, which `python -m tests.wayland_vm` sets
+#: up (G#18): a disposable GNOME Wayland desktop with `ydotoold`, where a test
+#: may take the desktop over and drive real input. Never true on a person's
+#: machine, because only the runner sets it.
+in_wayland_vm = pytest.mark.skipif(
+    os.environ.get("GHOSTDRIVER_WAYLAND_VM") != "inside",
+    reason="needs the ghostdriver-wayland VM: run `python -m tests.wayland_vm`",
 )
 
 

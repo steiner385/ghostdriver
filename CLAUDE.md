@@ -125,6 +125,8 @@ the other backends; the shared tree is checked under every platform, each
 backend under its own (D#23). Adding a backend means adding it to
 `BACKEND_PLATFORMS`, and a test fails if you don't.
 
+**Wayland live tests run in a VM, not on your desktop.** `python -m tests.wayland_vm` restores the `ghostdriver-wayland` VM on thready to a clean snapshot and runs the tests that take a desktop over (`GHOSTDRIVER_LIVE_WAYLAND=1`) inside its GNOME Wayland session, with `ydotool` for real input (G#18). A new Wayland measurement belongs in `tests/test_wayland_vm_live.py` as a test, not in a script run once.
+
 A session-long focus guard (`tests/test_zz_focus_guard.py`, last in the run on
 purpose) fails any run in which a test-spawned window takes the foreground. If it trips, something took the desktop from the operator —
 that is the bug the project exists to prevent, so do not silence it.
