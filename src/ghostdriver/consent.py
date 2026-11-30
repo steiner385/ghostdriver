@@ -245,7 +245,15 @@ class StandingApprovals:
 
         A process this server may not open answers nothing, and nothing is
         not a match: an unreadable target is asked about, not approved.
+
+        A Flatpak's a11y pid is its `xdg-dbus-proxy`, whose image is the same
+        for every Flatpak, so declaring it would approve them all. Where the
+        backend can name the application behind it, the image is
+        `flatpak:<app-id>` instead (G#20).
         """
+        sandboxed = sandbox_of(pid)
+        if sandboxed is not None:
+            return f"flatpak:{sandboxed['app_id']}"
         try:
             return psutil.Process(pid).exe() or None
         except (psutil.Error, OSError):
@@ -286,3 +294,16 @@ def _entry(item: object) -> tuple[str, str]:
             raise ValueError(f"path must be a string, got {path!r}")
         return path.strip(), str(item.get("note", ""))
     raise ValueError(f"expected a path or an object with one, got {item!r}")
+
+
+def sandbox_of(pid: int) -> dict | None:
+    """The sandboxed application behind `pid`, from a backend that can tell
+    (G#20): `{"app_id", "real_pids"}`, or None. A backend without the hook,
+    or one that cannot answer, gives None, and the pid is taken as itself."""
+    try:
+        from .backends import current
+
+        check = getattr(current().winapi, "sandbox_identity", None)
+        return check(pid) if check is not None else None
+    except Exception:
+        return None

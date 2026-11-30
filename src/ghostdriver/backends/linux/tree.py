@@ -545,8 +545,14 @@ def descendants(pid: int) -> list[int]:
     take the front and not recognise it as the target."""
     import psutil
 
+    from . import sandbox
+
     out = [pid]
-    for root in (pid, *display.aliases(pid)):
+    # The real processes of a Flatpak whose a11y proxy `pid` is (G#20): the
+    # same job XRes aliases do on X11, without the display.
+    found = sandbox.identify(pid)
+    real = found.real_pids if found is not None else ()
+    for root in (pid, *display.aliases(pid), *real):
         try:
             proc = psutil.Process(root)
         except psutil.NoSuchProcess:

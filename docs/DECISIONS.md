@@ -9914,3 +9914,63 @@ executable is Phase 2d.
 **Evidence.** `tests/linux_flatpak_identity_probe.py` mapped a11y pid
 12008 (`xdg-dbus-proxy`) to instance 516748618, `org.gnome.Calculator`,
 real pid 12012. Issue #15; D#101.
+
+### G#20. A Flatpak target is consented to and tracked as its application, not its D-Bus proxy
+
+**What was wrong.** AT-SPI reports a Flatpak with the pid of its
+`xdg-dbus-proxy` (D#101). Everything keyed by pid saw the proxy, and on
+Wayland nothing corrected it, because the XRes aliases D#101 built exist
+only for X windows.
+
+- **Consent.** Standing approvals are keyed by executable (D#125). The
+  proxy's executable is `/usr/bin/xdg-dbus-proxy`, the same for every
+  Flatpak, so an operator who declared the `target.exe` they were shown
+  approved or restricted every sandboxed application at once. This held on
+  X11 too.
+- **The consent question** named `xdg-dbus-proxy`, with endpoints read from
+  `xdg-dbus-proxy --args=74`. A person was asked to approve a process
+  without being told which application it was.
+- **`descendants`**, the interference watch's family, lacked the real
+  application on Wayland.
+
+**Decision.** G#15's `/proc` route is built in `backends/linux/sandbox.py`.
+It runs from the proxy's listening a11y socket, to the instance that binds
+that socket to `/run/flatpak/at-spi-bus`, to the instance's `info` (the
+application id) and the processes under its `child-pid`. It reads files
+only and spawns nothing. A pid that is not a proxy, or a proxy no instance
+claims, gets None, never the nearest instance (D33).
+
+- **The consent image** of a sandboxed target is `flatpak:<app-id>`, so a
+  standing declaration can name one application. A declaration of
+  `/usr/bin/xdg-dbus-proxy` stops matching, which fails closed: the target
+  is asked about.
+- **The consent question** shows the application id and the real process's
+  command line.
+- **`descendants`** includes the real processes, as XRes aliases do on X11.
+
+The neutral layer asks through `winapi.sandbox_identity`, an optional hook
+that Windows does not have, so nothing there changes.
+
+**Not covered.**
+- A Flatpak with direct `--talk-name=org.a11y.Bus` and no a11y proxy. It
+  would report its own pid, which needs no mapping, but that is unmeasured.
+- Two instances of one application. They share an id, so they share a
+  standing declaration, the same as two runs of one executable. Each maps
+  to its own processes by its own socket. Unmeasured.
+- Live actuation on a Flatpak target (G#16) still compares the front
+  frame's pid with the target pid. Both are the proxy's, so that should
+  already agree. Unmeasured.
+
+**Evidence.**
+- `tests/test_linux_sandbox_identity.py`: the route on a fake `/proc` and
+  runtime directory shaped like the measured one, including a non-proxy, a
+  proxy no instance binds, and no runtime directory.
+- `tests/test_sandbox_consent.py` (`env: any`): the consent image, a
+  `flatpak:` declaration approving, an `xdg-dbus-proxy` declaration no
+  longer matching, and the consent question naming the application.
+- Live in the `ghostdriver-wayland` VM with `org.gnome.Calculator` 51.1:
+  a11y pid 4747 (`xdg-dbus-proxy`) gave `descendants` `[4747, 4751]` and
+  consent image `flatpak:org.gnome.Calculator`. `attach` asked about
+  `org.gnome.Calculator`, `exe: flatpak:org.gnome.Calculator`.
+
+Issue #20; D33, D#101, D#125, G#15, G#16.
