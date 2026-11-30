@@ -87,7 +87,11 @@ class SetValueTools(_ActingCore):
         # every successful write as a failure.
         def shows() -> bool:
             if element is not None:
-                return (current_display() or "") == wanted
+                confirms_value = current().confirms_value
+                return element_shows(
+                    current_display, wanted,
+                    lambda: prepared.session.run(
+                        lambda: confirms_value(element.host_handle, wanted)))
             confirms_value = current().confirms_value
             return prepared.session.run(
                 lambda: confirms_value(handle, wanted)) is True
@@ -157,6 +161,12 @@ class SetValueTools(_ActingCore):
             expected=described,
         )
         if watch is not None:
+            # On Wayland the guard and the watch see the foreground only
+            # (G#13, G#16); said on every live result, not left to assume.
+            from ..interference import watch_fields
+            reported.update({k: v for k, v in watch_fields(watch, []).items()
+                             if k == "interference_unwatched"})
+        if watch is not None:
             events = watch.events()
             if events:
                 reported["disturbances"] = list(reported.get("disturbances") or []) + events
@@ -201,3 +211,16 @@ class SetValueTools(_ActingCore):
             )
         return reported
 
+
+
+def element_shows(read, wanted: str, confirm) -> bool:
+    """Whether an element shows `wanted`: by its re-read value, or -- when
+    that reads empty, as a field withheld by class does on Linux (D#34b) --
+    by a yes/no confirmation that discloses nothing (G#16). The read alone
+    reported a GTK3 entry that visibly held the value as "no effect"."""
+    shown = read() or ""
+    if shown == wanted:
+        return True
+    if shown == "" and wanted != "":
+        return confirm() is True
+    return False

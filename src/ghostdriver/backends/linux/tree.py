@@ -396,6 +396,11 @@ def frames(pid: int) -> list[Frame]:
     return out
 
 
+def is_focused(handle: int) -> bool:
+    """Whether the control holds keyboard focus now, read fresh."""
+    return "FOCUSED" in _states(_accessible(handle))
+
+
 def active_frame() -> tuple[int, int] | None:
     """(pid, frame handle) of the frame holding the front, or None.
 
