@@ -100,6 +100,8 @@ runs a headless `gnome-shell --wayland` instead (D#217).
 
 **Running the Wayland live tests (G#18):** `python -m tests.wayland_vm` restores the `ghostdriver-wayland` VM to a clean snapshot, copies the tree in, and runs `tests/test_linux_wayland_live.py` and `tests/test_wayland_vm_live.py` inside its GNOME Wayland session. Nobody needs to hand a desktop over. Pass pytest arguments after `--`; `--reuse` skips the restore. New Wayland measurements go in `tests/test_wayland_vm_live.py`.
 
+**Measured (G#13), in the `ghostdriver-wayland` VM with synthetic input:** no non-invasive pointer signal exists (W5), and X's `_NET_ACTIVE_WINDOW` keeps naming an Xwayland window after a native Wayland window takes the front (W8). The VM (cairnea/infra `hosts/thready/ghostdriver-vm`) is where Wayland measurements run without a person: `~/gd-session` runs a command in its GNOME session, and `ydotool` drives its input.
+
 So on a Wayland desktop `snapshot`, `top_level_state` and
 `blocking_ancestor` come from AT-SPI, and tier-1 actions work: through the
 MCP tools, with another application at the front, `click` and `set_value`
