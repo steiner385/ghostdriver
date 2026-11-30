@@ -14,9 +14,11 @@ is that a person sees it. It is the one place in this backend that draws
 rather than reads, so it is also the one place that opens a font and a
 graphics context, both freed in `close`.
 
-Wayland is out of scope here the same way `docs/LINUX.md` scopes the rest
-of this backend to X11 first: the doc's fallback (a layer-shell surface, or
-an `org.freedesktop.Notifications` call) is unmeasured.
+On a Wayland desktop that window cannot be made: X is refused there
+(D#215). The notice is then a GNOME notification instead (G#11). It is
+critical, never expires and carries a Later action. Measured on dobby: it
+never moved the focus; Later arrives as `ActionInvoked`; and the two runs
+that also set `resident` were never seen, so it is not set.
 """
 
 from __future__ import annotations
@@ -25,7 +27,7 @@ import contextlib
 import threading
 from typing import Any
 
-from . import display
+from . import display, session_type
 
 TITLE = "ghostdriver is waiting for you"
 WIDTH = 340
@@ -76,8 +78,10 @@ class OperatorNotice:
         return self._deferred
 
     def show(self) -> None:
-        self._thread = threading.Thread(target=self._run, daemon=True,
-                                        name="operator-notice")
+        wayland = session_type.display_server() == "wayland"
+        self._thread = threading.Thread(
+            target=self._run_notification if wayland else self._run,
+            daemon=True, name="operator-notice")
         self._thread.start()
         self._ready.wait(timeout=3)
 
@@ -85,6 +89,34 @@ class OperatorNotice:
         self._stop.set()
         if self._thread is not None:
             self._thread.join(timeout=2)
+
+    def _run_notification(self) -> None:
+        """The notice as a GNOME notification, for a Wayland desktop (G#11).
+        `hwnd` is its id, and stays 0 if it could not be posted, so
+        `notice_shown` never claims a notice nobody sees."""
+        try:
+            bus = _NotificationBus()
+            nid = [0]
+
+            def on_signal(name: str, params: tuple) -> None:
+                if name == "ActionInvoked" and params == (nid[0], "later"):
+                    self._deferred = True
+            bus.subscribe(on_signal)
+            heading, _, body = self.text.partition("\n\n")
+            nid[0] = bus.notify({
+                "summary": heading, "body": body,
+                "actions": ["later", "Later"], "urgency": 2, "expire_timeout": 0,
+            })
+            self.hwnd = nid[0]
+        except Exception:
+            self._ready.set()
+            return
+        self._ready.set()
+        while not self._stop.is_set():
+            bus.pump(0.1)
+        with contextlib.suppress(Exception):
+            bus.close(nid[0])
+        self.hwnd = 0
 
     def _run(self) -> None:
         from Xlib import X
@@ -163,3 +195,51 @@ class OperatorNotice:
 
     def __exit__(self, *exc: Any) -> None:
         self.close()
+
+
+class _NotificationBus:
+    """`org.freedesktop.Notifications` on the session bus, with its signals
+    dispatched on the calling thread's own main context."""
+
+    _NAME = "org.freedesktop.Notifications"
+    _PATH = "/org/freedesktop/Notifications"
+
+    def __init__(self) -> None:
+        from gi.repository import Gio, GLib
+
+        self._context = GLib.MainContext.new()
+        self._context.push_thread_default()
+        self._bus = Gio.bus_get_sync(Gio.BusType.SESSION)
+
+    def subscribe(self, handler: Any) -> None:
+        self._bus.signal_subscribe(
+            self._NAME, self._NAME, None, self._PATH, None, 0,
+            lambda _c, _s, _p, _i, name, params: handler(name, params.unpack()))
+
+    def notify(self, args: dict) -> int:
+        from gi.repository import GLib
+
+        hints = {"urgency": GLib.Variant("y", args["urgency"])}
+        reply = self._bus.call_sync(
+            self._NAME, self._PATH, self._NAME, "Notify",
+            GLib.Variant("(susssasa{sv}i)", (
+                "ghostdriver", 0, "", args["summary"], args["body"],
+                args["actions"], hints, args["expire_timeout"])),
+            None, 0, -1, None)
+        return int(reply.unpack()[0])
+
+    def close(self, nid: int) -> None:
+        from gi.repository import GLib
+
+        self._bus.call_sync(self._NAME, self._PATH, self._NAME, "CloseNotification",
+                            GLib.Variant("(u)", (nid,)), None, 0, -1, None)
+        self._context.pop_thread_default()
+
+    def pump(self, seconds: float) -> None:
+        """Dispatch what has arrived, for up to `seconds`."""
+        import time
+
+        until = time.monotonic() + seconds
+        while time.monotonic() < until:
+            if not self._context.iteration(False):
+                time.sleep(0.02)
