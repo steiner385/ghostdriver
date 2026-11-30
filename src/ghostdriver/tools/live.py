@@ -66,6 +66,24 @@ class _LiveCore(_ToolboxCore):
                                  f"screen_share is not available here: {reason}")
         return True, None
 
+    def _real_process(self, pid: int, name: str, command_line: list[str]):
+        """The name and command line to show a person for `pid`: the real
+        application's when `pid` is a Flatpak's a11y proxy (G#20), so the
+        consent question names what they would be approving."""
+        import psutil
+
+        from ..consent import sandbox_of
+
+        sandboxed = sandbox_of(pid)
+        if not sandboxed:
+            return name, command_line
+        for real in sandboxed["real_pids"]:
+            try:
+                return sandboxed["app_id"], psutil.Process(real).cmdline()
+            except (psutil.Error, OSError):
+                continue
+        return sandboxed["app_id"], command_line
+
     def _named_target(self, pid: int, process_name: str) -> tuple[str, dict]:
         """The name to list a target under, and the process name kept beside
         it when they differ. A Flatpak's a11y pid is its D-Bus proxy's, so

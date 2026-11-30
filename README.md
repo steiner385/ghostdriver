@@ -182,7 +182,9 @@ way says so wherever its grant is shown, because nobody was asked about
 it. Matching is on the executable path alone, so a declaration covers
 every instance of that program -- including one pointed somewhere you
 would not have approved. The path to copy is in the `needs_consent`
-result as `target.exe`.
+result as `target.exe`. A Flatpak application is declared by its id rather than a path,
+`"flatpak:org.gnome.Calculator"`, because every Flatpak shares the same
+D-Bus proxy executable. `target.exe` spells it that way for you (G#20).
 
 **Developing it: hot reload.** Set `GHOSTDRIVER_DEV=1` in the server's
 environment and an edit to `tools/` or `backends/` takes effect on the next

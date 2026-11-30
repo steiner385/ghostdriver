@@ -202,6 +202,7 @@ class LifecycleTools(_LiveCore):
             name = process.name()
         except (psutil.Error, OSError) as exc:
             return _error(ErrorKind.NOT_FOUND, f"cannot read pid {pid}: {exc}")
+        name, command_line = self._real_process(pid, name, command_line)
 
         # The tier is validated up front, because the live-actuation check
         # below reads it -- an unknown tier is a clear refusal, not an

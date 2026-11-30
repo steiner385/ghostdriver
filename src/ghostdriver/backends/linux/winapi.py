@@ -30,7 +30,7 @@ from . import display, session_type
 _WIRED = ("class_name", "is_visible_style", "foreground_window",
           "resolve_live_window", "is_hung", "is_minimized",
           "client_centre", "client_to_screen", "screen_to_client",
-          "screen_share_unavailable")
+          "screen_share_unavailable", "sandbox_identity")
 
 
 def resolve_live_window(pid: int) -> int:
@@ -60,6 +60,17 @@ def screen_share_unavailable() -> str | None:
     """Why `attach(screen_share=True)` cannot work here, or None (G#9)."""
     from . import screen_share
     return screen_share.unavailable()
+
+
+def sandbox_identity(pid: int) -> dict | None:
+    """The Flatpak application behind an a11y proxy pid (G#20): its id and
+    its real processes. None for any other pid."""
+    from . import sandbox
+
+    found = sandbox.identify(pid)
+    if found is None:
+        return None
+    return {"app_id": found.app_id, "real_pids": list(found.real_pids)}
 
 
 def class_name(xid: int) -> str:

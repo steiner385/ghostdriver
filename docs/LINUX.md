@@ -119,7 +119,7 @@ identity: the pid AT-SPI reports (`get_process_id`) is the **proxy's**, not
 the application's, and the X windows carry **no `_NET_WM_PID`** at all, so
 the pid a window belongs to has to come from the XRes extension
 (`Xlib.ext.res`) or from title+`WM_CLASS`. Three identifier spaces, none of
-them the pid a caller holds; see D#101.
+them the pid a caller holds; see D#101. **Built for Wayland and X11 alike (G#20):** the proxy pid is mapped to its instance, application id and real processes through `/proc` alone, so consent names `flatpak:<app-id>` and `descendants` includes the real app.
 
 **The synthetic-event flag.** `XSendEvent` marks the event as sent, and
 GTK and Qt can be built or configured to ignore such events. Whether the
