@@ -9643,3 +9643,72 @@ closed connection is `AccessibilityUnavailable`. On dobby, live:
 `tests/test_linux_hidden_desktop.py` 6/6 with the probe's own
 `ghostdriver-test` name under the 75-byte runtime. Issue #5; D10, D#215,
 D#217.
+
+### G#16. Live actuation works on GNOME Wayland, guarded on the foreground alone
+
+**What was measured.** This is W11, in the `ghostdriver-wayland` VM
+(cairnea/infra#87, GNOME Shell 50.1, Wayland). Details are in issue 16.
+
+- `org.gnome.Mutter.RemoteDesktop.CreateSession` answers a plain
+  session-bus client, with no portal dialog.
+- `NotifyKeyboardKeysym` typed into the focused GTK entry: six Tabs moved
+  focus, and `gd` replaced the entry's text.
+- While a session runs, the shell's top bar shows a "Stop Screen Sharing"
+  button, found through gnome-shell's own AT-SPI tree. The person can see
+  it and press it.
+- GTK4 refuses AT-SPI `grab_focus`. A GTK3 entry takes it, and reports
+  `FOCUSED`.
+
+**Decision.** This was the operator's to make: enable live actuation on
+Wayland, guarded on the foreground alone. The consent is unchanged from
+D#111: `attach(live=true)` with a window of the target already in front.
+On a Wayland desktop:
+
+- **The live window** is the target's frame handle, from AT-SPI's active
+  frame (W1). X names the wrong front there (G#13).
+- **The guard** re-reads the foreground before each step and aborts on a
+  change. It has no pointer to read (G#13), so it does not pretend to: the
+  live result carries `interference_unwatched`.
+- **The Enter** goes through Mutter's RemoteDesktop, one session per
+  keystroke, stopped at once.
+- **Focus is confirmed before anything is written.** The field is focused
+  first and must report `FOCUSED`, or the commit declines with the field
+  untouched. A real Enter lands wherever focus is, and a write without its
+  Enter shows a value that was not committed (D#102). The first build
+  wrote first, and on GTK4 left `0.2` showing, uncommitted.
+
+X11 keeps its order and its pointer check.
+
+**Also fixed, found on the way.** `set_value` verified an element by
+re-reading its value. On Linux a field withheld by class (D#34b) reads
+`""` by design, so a live commit that visibly landed (label
+`committed: 0.2`) was reported as "delivered, no effect". An element that
+reads empty is now confirmed with `confirms_value`, a yes or no that
+discloses nothing, as a window field already was. This is not specific
+to Wayland.
+
+**Not covered.**
+- wxGTK3 itself (D#102's Bambu Studio). The GTK3 entry used here commits
+  on Enter, the same semantics, but it is not that target.
+- GTK4 targets: they decline, because they cannot be focused through
+  AT-SPI. Keyboard navigation could reach them, but is not built.
+- A Flatpak target: its live window needs Phase 2d's identity (G#15).
+- Whether Mutter's RemoteDesktop stays open to unprivileged clients in
+  later GNOME releases. If GNOME allowlists it like `Screenshot`, the Enter
+  route closes and the RemoteDesktop portal, which shows a consent dialog,
+  is the fallback.
+
+**Evidence.**
+- `tests/test_live_actuation_wayland.py`: the foreground-only guard, an
+  abort on a front change, a focus that did not land declining before any
+  write, the Wayland defaults reaching Mutter's keyboard, the live window
+  as the front frame, and `element_shows`.
+- The existing `tests/test_live_actuation.py` still passes, on a Wayland
+  host too.
+- Live in the VM, through `Toolbox`:
+  - GTK3 entry: `attach(live=true)` then `set_value("0.2")` returned
+    `ok: true`, tier 4, route `live-commit`, label `committed: 0.2`, with
+    `interference_unwatched`;
+  - GTK4 fixture: declined.
+
+Issue #16; D9, D28, D#34b, D#102, D#111, G#13, G#15.

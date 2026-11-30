@@ -47,6 +47,11 @@ def resolve_live_window(pid: int) -> int:
     from . import display, tree
 
     tree.enumerate_process(pid)
+    if session_type.display_server() == "wayland":
+        # X names the wrong front on Wayland (G#13); AT-SPI's is right (W1).
+        # The live window is then the target's frame handle (G#16).
+        front = tree.active_frame()
+        return front[1] if front and front[0] == pid else 0
     fg = display.active_window() or 0
     return fg if fg and fg in display.windows_of(pid) else 0
 

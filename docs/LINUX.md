@@ -96,6 +96,8 @@ runs a headless `gnome-shell --wayland` instead (D#217).
 - Frame extents are window-relative (W3).
 - A minimized GTK4 frame still reads `SHOWING` and `VISIBLE` (W4).
 
+**Live actuation on Wayland (G#16):** `attach(live=true)` works, guarded on the foreground alone (there is no pointer, G#13). The Enter goes through Mutter's RemoteDesktop, which needs no dialog and shows "Stop Screen Sharing" while it runs, and only after the field confirms focus.
+
 So on a Wayland desktop `snapshot`, `top_level_state` and
 `blocking_ancestor` come from AT-SPI, and tier-1 actions work: through the
 MCP tools, with another application at the front, `click` and `set_value`

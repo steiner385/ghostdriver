@@ -20,14 +20,23 @@ session records at attach:
 
 The guard is a plain function of two samplers, so its logic is testable
 without a desktop; the desktop calls are injected.
+
+On a GNOME Wayland desktop (G#16) the foreground comes from AT-SPI, and the
+live window is the target's frame handle. There is no pointer to read
+(G#13), so the guard watches the foreground alone, by the operator's
+choice. The Enter goes through Mutter's RemoteDesktop, and is sent only
+once the field reports focus, because a real Enter lands wherever focus is.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable
 
-from . import display
+from . import display, remote_input, session_type, tree
 from . import input as linux_input
+
+#: "Use this platform's default"; `None` for `cursor` means "no pointer".
+_DEFAULT: Callable = lambda: None  # noqa: E731
 
 
 class LiveActuationAborted(RuntimeError):
@@ -43,9 +52,9 @@ class LiveActuationAborted(RuntimeError):
         self.what = what
 
 
-def _guard(live_window: int, baseline_cursor: tuple[int, int],
+def _guard(live_window: int, baseline_cursor: tuple[int, int] | None,
            active: Callable[[], int | None],
-           cursor: Callable[[], tuple[int, int]]) -> None:
+           cursor: Callable[[], tuple[int, int]] | None) -> None:
     """Raise unless the operator's foreground and pointer are where they
     were. Called before the focus and before the Enter."""
     now = active()
@@ -54,17 +63,18 @@ def _guard(live_window: int, baseline_cursor: tuple[int, int],
             f"the foreground window changed (expected {live_window:#x}, "
             f"found {now:#x} -- the operator switched away or something "
             "raised itself); nothing was committed")
-    if cursor() != baseline_cursor:
+    if cursor is not None and cursor() != baseline_cursor:
         raise LiveActuationAborted(
             "the pointer moved while acting; the operator is at the desk, so "
             "the action was stopped before it could interfere")
 
 
 def commit_value(handle: int, text: str, *, live_window: int,
-                 active: Callable[[], int | None] = display.active_window,
-                 cursor: Callable[[], tuple[int, int]] = display.cursor,
+                 active: Callable[[], int | None] = _DEFAULT,
+                 cursor: Callable[[], tuple[int, int]] | None = _DEFAULT,
                  write: Callable[[int, str], bool] | None = None,
                  focus: Callable[[int], bool] | None = None,
+                 focused: Callable[[int], bool] | None = None,
                  enter: Callable[[], bool] | None = None) -> bool:
     """Write `text` into the field and commit it with a real Enter.
 
@@ -75,17 +85,42 @@ def commit_value(handle: int, text: str, *, live_window: int,
     committing it (D#102), which is why this is one operation and reports as
     one tier -- the rung that actually reached the application is the Enter.
     """
+    wayland = session_type.display_server() == "wayland"
+    if active is _DEFAULT:
+        active = _front_frame if wayland else display.active_window
+    if cursor is _DEFAULT:
+        cursor = None if wayland else display.cursor
+    if focused is None and focus is None and wayland:
+        # Confirmed only for the platform's own focus; a caller that
+        # injects `focus` owns that step.
+        focused = tree.is_focused
     write = write or linux_input.set_text_via_editable
     focus = focus or linux_input.focus_via_component
-    enter = enter or (lambda: display.press_key("Return"))
+    enter = enter or (
+        (lambda: remote_input.press_keysym(remote_input.XK_RETURN)) if wayland
+        else (lambda: display.press_key("Return")))
 
     if live_window == 0:
         raise LiveActuationAborted(
             "no live window was consented at attach, so a real keystroke "
             "may not be sent on the operator's display")
 
-    baseline_cursor = cursor()
+    baseline_cursor = cursor() if cursor is not None else None
     _guard(live_window, baseline_cursor, active, cursor)
+
+    if focused is not None:
+        # Focus first and confirm it, so a field that cannot take focus is
+        # never written: a write without its Enter shows a value that was
+        # not committed (D#102), and a real Enter would land on whatever
+        # else has focus (G#16).
+        focus(handle)
+        _guard(live_window, baseline_cursor, active, cursor)
+        if not focused(handle):
+            return False
+        if not write(handle, text):
+            return False
+        _guard(live_window, baseline_cursor, active, cursor)
+        return bool(enter())
 
     if not write(handle, text):
         return False
@@ -95,3 +130,9 @@ def commit_value(handle: int, text: str, *, live_window: int,
     _guard(live_window, baseline_cursor, active, cursor)
 
     return bool(enter())
+
+
+def _front_frame() -> int | None:
+    """The frame handle holding the front, from AT-SPI (W1)."""
+    front = tree.active_frame()
+    return front[1] if front else None
