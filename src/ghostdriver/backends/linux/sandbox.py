@@ -16,6 +16,12 @@ alone, which serves Wayland and X11 alike:
 
 Every step is a read by the same user; nothing is spawned. A pid that is not
 a proxy, or a proxy no instance claims, is answered None, never guessed.
+
+Neither link trusts what a process says about itself (security review):
+the proxy is known by the image it runs (`/proc/<pid>/exe`), not by `comm`,
+which any process may set. Its socket is matched by its full path under
+the runtime directory, which only one process can be bound to, not by a
+basename any process could copy elsewhere.
 """
 
 from __future__ import annotations
@@ -26,7 +32,10 @@ import os
 import re
 from dataclasses import dataclass
 
-PROXY_COMM = "xdg-dbus-proxy"
+#: Where distributions install the proxy. A process whose image is not one
+#: of these is not a Flatpak's a11y proxy, whatever it calls itself.
+PROXY_BINARIES = ("/usr/bin/xdg-dbus-proxy", "/usr/libexec/xdg-dbus-proxy",
+                  "/usr/lib/flatpak/xdg-dbus-proxy")
 A11Y_MOUNT = "/run/flatpak/at-spi-bus"
 
 
@@ -41,17 +50,23 @@ class Sandbox:
     real_pids: tuple[int, ...]
 
 
-def identify(pid: int, *, proc: str = "/proc", runtime: str | None = None) -> Sandbox | None:
+def identify(pid: int, *, proc: str = "/proc", runtime: str | None = None,
+             proxy_binaries: tuple[str, ...] = PROXY_BINARIES) -> Sandbox | None:
     """The Flatpak instance whose a11y proxy is `pid`, or None."""
-    if _read(f"{proc}/{pid}/comm").strip() != PROXY_COMM:
+    try:
+        image = os.readlink(f"{proc}/{pid}/exe")
+    except OSError:
         return None
-    listening = {os.path.basename(path) for path in _listening(pid, proc)}
+    if image not in proxy_binaries:
+        return None
+    listening = _listening(pid, proc)
     if not listening:
         return None
     runtime = runtime or f"/run/user/{os.getuid()}"
     for instance, app_id, child in _instances(runtime):
         bound = _a11y_bind(child, proc)
-        if bound and os.path.basename(bound) in listening:
+        # The mount's root is relative to the runtime tmpfs it came from.
+        if bound and os.path.normpath(f"{runtime}/{bound}") in listening:
             return Sandbox(app_id=app_id, instance=instance,
                            real_pids=tuple(_descendants(child, proc)))
     return None

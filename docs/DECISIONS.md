@@ -9940,6 +9940,19 @@ application id) and the processes under its `child-pid`. It reads files
 only and spawns nothing. A pid that is not a proxy, or a proxy no instance
 claims, gets None, never the nearest instance (D33).
 
+Neither link trusts what a process says about itself. This was raised by
+a security review of the first version, which trusted both.
+- The proxy is known by the image it runs (`/proc/<pid>/exe` among the
+  paths distributions install it at), not by `comm`, which any process may
+  set.
+- Its socket is matched by the full path under the runtime directory,
+  which only one process can be bound to, not by a basename any process
+  could copy elsewhere.
+
+Without this, a same-user process that renamed itself and bound a
+copycat socket would have borrowed a standing-approved application's
+identity.
+
 - **The consent image** of a sandboxed target is `flatpak:<app-id>`, so a
   standing declaration can name one application. A declaration of
   `/usr/bin/xdg-dbus-proxy` stops matching, which fails closed: the target

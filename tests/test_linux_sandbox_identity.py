@@ -18,16 +18,22 @@ PROXY, CHILD, APP, HELPER = 12008, 12011, 12012, 12020
 SOCKET = "a11y-bus-proxy-M1INZ3"
 
 
-def _tree(tmp_path, *, bound=SOCKET, proxy_comm="xdg-dbus-proxy"):
+PROXY_EXE = "/usr/bin/xdg-dbus-proxy"
+
+
+def _tree(tmp_path, *, bound=SOCKET, proxy_comm="xdg-dbus-proxy",
+          proxy_exe=PROXY_EXE, listen_dir=None):
     proc, runtime = tmp_path / "proc", tmp_path / "run"
+    listen_dir = listen_dir or f"{runtime}/.dbus-proxy"
     (proc / str(PROXY) / "fd").mkdir(parents=True)
     (proc / str(PROXY) / "comm").write_text(proxy_comm + "\n")
+    os.symlink(proxy_exe, proc / str(PROXY) / "exe")
     os.symlink("socket:[4242]", proc / str(PROXY) / "fd" / "5")
     os.symlink("/dev/null", proc / str(PROXY) / "fd" / "0")
     (proc / "net").mkdir()
     (proc / "net" / "unix").write_text(
         "Num RefCount Protocol Flags Type St Inode Path\n"
-        f"0000: 00000002 00000000 00010000 0001 01 4242 /run/user/1000/.dbus-proxy/{SOCKET}\n"
+        f"0000: 00000002 00000000 00010000 0001 01 4242 {listen_dir}/{SOCKET}\n"
         "0000: 00000002 00000000 00010000 0001 01 4243 /run/user/1000/.dbus-proxy/other\n")
     for pid, kids in ((CHILD, f"{APP}"), (APP, f"{HELPER}"), (HELPER, "")):
         (proc / str(pid) / "task" / str(pid)).mkdir(parents=True)
@@ -45,34 +51,51 @@ def _tree(tmp_path, *, bound=SOCKET, proxy_comm="xdg-dbus-proxy"):
     return str(proc), str(runtime)
 
 
+def _identify(proc, runtime):
+    from ghostdriver.backends.linux import sandbox
+
+    return sandbox.identify(PROXY, proc=proc, runtime=runtime,
+                            proxy_binaries=(PROXY_EXE,))
+
+
 def test_the_proxy_maps_to_its_application_and_real_processes(tmp_path):
     from ghostdriver.backends.linux import sandbox
 
     proc, runtime = _tree(tmp_path)
-    found = sandbox.identify(PROXY, proc=proc, runtime=runtime)
+    found = _identify(proc, runtime)
     assert found == sandbox.Sandbox(app_id="org.gnome.Calculator",
                                     instance="516748618", real_pids=(APP, HELPER))
 
 
 def test_a_pid_that_is_not_a_proxy_is_not_a_sandbox(tmp_path):
-    from ghostdriver.backends.linux import sandbox
-
-    proc, runtime = _tree(tmp_path, proxy_comm="gnome-calculator")
-    assert sandbox.identify(PROXY, proc=proc, runtime=runtime) is None
+    proc, runtime = _tree(tmp_path, proxy_comm="gnome-calculator",
+                          proxy_exe="/app/bin/gnome-calculator")
+    assert _identify(proc, runtime) is None
 
 
 @pytest.mark.parametrize("bound", ["a11y-bus-proxy-OTHER1"])
 def test_a_proxy_no_instance_binds_is_not_guessed(tmp_path, bound):
     """Another instance's socket is not this proxy's: None, not the nearest
     instance (D33)."""
-    from ghostdriver.backends.linux import sandbox
-
     proc, runtime = _tree(tmp_path, bound=bound)
-    assert sandbox.identify(PROXY, proc=proc, runtime=runtime) is None
+    assert _identify(proc, runtime) is None
 
 
 def test_no_runtime_directory_is_no_sandbox(tmp_path):
-    from ghostdriver.backends.linux import sandbox
-
     proc, _ = _tree(tmp_path)
-    assert sandbox.identify(PROXY, proc=proc, runtime=str(tmp_path / "absent")) is None
+    assert _identify(proc, str(tmp_path / "absent")) is None
+
+
+def test_a_process_that_only_calls_itself_xdg_dbus_proxy_is_not_one(tmp_path):
+    """`comm` is the process's own choice (PR_SET_NAME); the image is not.
+    A same-user process renaming itself must not borrow an approved app's
+    identity (security review of G#20)."""
+    proc, runtime = _tree(tmp_path, proxy_exe="/home/someone/fake-proxy")
+    assert _identify(proc, runtime) is None
+
+
+def test_a_socket_with_the_same_name_elsewhere_is_not_the_instances(tmp_path):
+    """Matched on the full path under the runtime directory, which only one
+    process can be bound to, not on the basename, which anyone can copy."""
+    proc, runtime = _tree(tmp_path, listen_dir="/tmp")
+    assert _identify(proc, runtime) is None
