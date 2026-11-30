@@ -191,7 +191,15 @@ class _ExpectCore(_ToolboxCore):
                     return False
                 return winapi.window_pid(fg) in self._tree_pids(session)
 
-            return session.run(read)
+            # A shortcut, not the answer: where the platform cannot read the
+            # foreground (a Wayland desktop, D#215), the condition is decided
+            # by resolving the locator, as it would be anyway. The refusal
+            # used to fail the action before it ran (G#22).
+            from ..backends import UnsupportedPlatform
+            try:
+                return session.run(read)
+            except UnsupportedPlatform:
+                return False
 
         def text_of(found) -> str:
             # An element's text is its name, or its value when it has one;

@@ -9993,3 +9993,51 @@ that Windows does not have, so nothing there changes.
   `org.gnome.Calculator`, `exe: flatpak:org.gnome.Calculator`.
 
 Issue #20; D33, D#101, D#125, G#15, G#16.
+
+### G#22. An `expect` condition does not fail an action because the foreground cannot be read
+
+**What was seen.** In the `ghostdriver-wayland` VM, Bambu Studio 2.9.2 (the
+Flatpak, running under Xwayland on GNOME 50.1 Wayland) was given the
+D#102/D#111 case: `set_value` on Prepare › Quality › Layer height, with
+`expect={"locator": 'class=frame text="/^\* /"'}`, the title Studio marks
+when its own state changes. The action failed before it touched anything:
+"this call reads the desktop through X11, and this is a Wayland session".
+
+`expect` first tries a shortcut: does a window of the target, of the
+expected class, hold the front? That reads `winapi.foreground_window()`,
+which on Linux is X's `_NET_ACTIVE_WINDOW`. It is refused on Wayland
+(D#215), and G#13 showed it would be wrong there anyway. The refusal
+propagated out of `holds()`, so every `expect=` on a Wayland desktop failed
+its action.
+
+**Decision.** The shortcut is an optimisation, not the answer. When the
+platform cannot read the foreground (`UnsupportedPlatform`), it answers
+"cannot tell", and the condition is decided by resolving the locator, as
+it would be anyway. A missing optimisation must not become a refusal.
+
+**What it unblocked: the original case, on Wayland.** With this fix, #17
+(G#16, live actuation on Wayland) and #21 (G#20, Flatpak identity), the
+same call through `Toolbox` returned:
+- `ok: true`, `verified: committed`, tier 4, route `live-commit`, with
+  `interference_unwatched`;
+- in Studio: Layer height `0.24` in its modified colour, the preset
+  `* 0.20mm Standard @BBL X1C`, and the title `* Untitled`.
+
+That is D#102's commit signal, which a display-only write cannot produce.
+The consent question named `com.bambulab.BambuStudio` (G#20).
+
+Getting a fresh Studio there took three things, recorded so the next run
+need not rediscover them:
+- **The first-run wizard.** It is a web view that AT-SPI cannot drive, and
+  it opens until a vendor printer is installed. The config's top-level
+  `models` array must name one:
+  `[{"vendor": "BBL", "model": "Bambu Lab X1 Carbon", "nozzle_diameter": "0.4"}]`.
+- **The Prepare tab.** Ctrl+N does not reach it from the web home page;
+  clicking the tab does.
+- **Pointer acceleration.** `ydotool` absolute moves are relative moves
+  from the corner, so they landed at twice the asked position until the
+  VM's mouse `accel-profile` was set to `flat`.
+
+**Evidence.** `tests/test_expect_without_foreground.py` (`env: any`): an
+unreadable foreground falls back to the locator. The live run is described
+above (issue 22). Issue #22; D#102, D#111, D#215, G#13, G#16, G#20.
