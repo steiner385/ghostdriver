@@ -10041,3 +10041,50 @@ need not rediscover them:
 **Evidence.** `tests/test_expect_without_foreground.py` (`env: any`): an
 unreadable foreground falls back to the locator. The live run is described
 above (issue 22). Issue #22; D#102, D#111, D#215, G#13, G#16, G#20.
+
+### G#24. Every clipboard open in the process is behind one lock, and a route holds it throughout
+
+**What was seen.** Windows CI died at about 86% with `0xC0000374`
+(STATUS_HEAP_CORRUPTION). The crashing thread was the late-copy watcher
+(#186), inside `snapshot_clipboard`'s `GetClipboardData`. The main thread
+was in `copy_route` reading the clipboard at the same time. It was
+intermittent: the watcher only runs after a copy timed out.
+
+**Measured** on the Windows 11 VM. One thread looping `snapshot_clipboard`,
+and another looping snapshot, write, read and restore. On `main` this died
+with `0xC0000374` on each of the three 20s runs, and faulthandler showed
+**both** threads at `GetClipboardData` at once. The same calls on one
+thread ran 20,000 iterations clean. So `OpenClipboard(NULL)` keeps other
+processes out but not other threads of this one, and user32's per-process
+copy of clipboard data is not safe to share between them.
+
+**Decision.**
+- `_Clipboard` takes a process-wide re-entrant lock before
+  `OpenClipboard` and releases it after `CloseClipboard`. Every read,
+  write, snapshot and restore in `grid.py` goes through it.
+- `copy_route` holds the same lock from its snapshot to its restore.
+- The watcher holds it for each look-and-act, and not while it sleeps.
+
+Without the route holding the lock, the watcher could look mid-route. It
+would see the route's own copy, owned by the target, take it for the late
+answer, and put the old contents back over it. After the route, the
+watcher sees the route's restore. That restore is owned by no window, so
+the watcher counts it as someone else's change and takes it as the new
+"before", which is right.
+
+**Not chosen.** Stopping the watcher when a new route starts. A late answer
+to the earlier copy can still arrive after the new route returns, and
+nothing would put the clipboard back.
+
+**Not covered.** `snapshot_clipboard` still calls `GlobalSize` and
+`GlobalLock` on formats in the private (0x200–0x2FF) and GDI-object
+(0x300–0x3FF) ranges. Their handles need not be global memory. Nothing has
+been measured there, so they are left as they were.
+
+**Evidence.** `tests/test_clipboard_policy.py`:
+- `test_two_threads_on_the_clipboard_do_not_corrupt_the_heap` runs the
+  two-thread loop for 5s in a child process. It failed with `0xc0000374`
+  on 3 of 3 runs against `main`, and passed 3 of 3 with the lock.
+- `test_the_watcher_does_not_look_while_a_route_holds_the_clipboard`.
+
+Issue #24; D45, D70, #186.

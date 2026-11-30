@@ -230,3 +230,70 @@ def test_a_grid_that_answers_after_the_timeout_does_not_keep_the_clipboard(monke
         assert [d for _, d in after["formats"]] == [d for _, d in before["formats"]]
     finally:
         stop(proc, handles)
+
+
+# --- two threads of one process on the clipboard (G#24) ----------------------
+
+HAMMER = """
+import sys, threading, time
+from ghostdriver.backends.windows import grid
+stop = time.monotonic() + float(sys.argv[1])
+def watcher():
+    while time.monotonic() < stop:
+        try:
+            grid.snapshot_clipboard()
+        except OSError:
+            pass
+threading.Thread(target=watcher, daemon=True).start()
+prior = grid.snapshot_clipboard()
+try:
+    while time.monotonic() < stop:
+        try:
+            grid.read_clipboard_text()
+            grid.restore_clipboard(grid.snapshot_clipboard())
+        except OSError:
+            pass
+finally:
+    grid.restore_clipboard(prior)
+"""
+
+
+def test_two_threads_on_the_clipboard_do_not_corrupt_the_heap():
+    """What the late-copy watcher and a route do at once. Before the lock,
+    this died with 0xC0000374 within seconds on every run; it runs in a
+    child so that a corrupted heap fails this test, not the whole suite.
+    Writes only what it read, and puts the starting contents back."""
+    import os
+    from pathlib import Path
+
+    src = str(Path(__file__).resolve().parent.parent / "src")
+    env = {**os.environ, "PYTHONPATH": src + os.pathsep + os.environ.get("PYTHONPATH", "")}
+    done = subprocess.run([sys.executable, "-X", "faulthandler", "-c", HAMMER, "5"],
+                          env=env, capture_output=True, text=True, timeout=60)
+
+    assert done.returncode == 0, f"exit {done.returncode:#x}\n{done.stderr}"
+
+
+def test_the_watcher_does_not_look_while_a_route_holds_the_clipboard():
+    """A route's own copy is owned by the target, so a watcher that looked
+    mid-route would take it for the late answer and put the old contents
+    back over it."""
+    import threading
+
+    from ghostdriver.backends.windows import grid
+
+    looked = threading.Event()
+
+    def sequence():
+        looked.set()
+        return 5
+
+    clock = iter(x * 0.5 for x in range(100))
+    with grid._clipboard_lock:
+        watcher = threading.Thread(target=grid.watch_for_a_late_answer, args=(42, {}, 5), kwargs=dict(
+            watch_s=1.0, sequence=sequence, owner_pid=lambda: 0, snapshot=dict,
+            restore=lambda p: None, sleep=lambda s: None, now=lambda: next(clock)))
+        watcher.start()
+        assert not looked.wait(0.3), "the watcher read the clipboard during a route"
+    watcher.join(5)
+    assert looked.is_set()
