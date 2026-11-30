@@ -103,18 +103,32 @@ SHARED_CLIPBOARD_CAVEAT = (
 _NON_GLOBAL_FORMATS = frozenset({2, 3, 9, 14, 0x0082, 0x0083, 0x008E})
 
 
+#: Held for every open of the clipboard in this process (G#24).
+#: `OpenClipboard(NULL)` keeps other processes out, not other threads of
+#: this one: measured, two threads both got in and both called
+#: `GetClipboardData`, and the process died with 0xC0000374 (heap
+#: corruption). Re-entrant because `copy_route` holds it across the whole
+#: route, so the late-copy watcher cannot run in the middle of one.
+_clipboard_lock = threading.RLock()
+
+
 class _Clipboard:
     """Open the clipboard with retries, and always close it."""
 
     def __enter__(self):
+        _clipboard_lock.acquire()
         for _ in range(OPEN_RETRIES):
             if user32.OpenClipboard(None):
                 return self
             time.sleep(OPEN_RETRY_S)
+        _clipboard_lock.release()
         raise OSError("the clipboard is held by another process")
 
     def __exit__(self, *_):
-        user32.CloseClipboard()
+        try:
+            user32.CloseClipboard()
+        finally:
+            _clipboard_lock.release()
 
 
 def read_clipboard_text() -> str | None:
@@ -219,26 +233,29 @@ def watch_for_a_late_answer(target_pid: int, prior: dict, seq: int, *,
     restore = restore or restore_clipboard
     deadline = now() + (LATE_COPY_WATCH_S if watch_s is None else watch_s)
     while now() < deadline:
-        current = sequence()
-        if current != seq:
-            if owner_pid() == target_pid:
+        # One look-and-act at a time, never inside a route: the route's own
+        # copy is owned by the target too, and must not read as a late answer.
+        with _clipboard_lock:
+            current = sequence()
+            if current != seq:
+                if owner_pid() == target_pid:
+                    try:
+                        restore(prior)
+                        note = ("an earlier copy the target answered late wrote the "
+                                "clipboard after the route had given up; what it held "
+                                "before was put back")
+                    except OSError:
+                        note = ("an earlier copy the target answered late wrote the "
+                                "clipboard after the route had given up, and what it "
+                                "held before could NOT be put back")
+                    with _late_lock:
+                        _late_copies.append(note)
+                    return note
                 try:
-                    restore(prior)
-                    note = ("an earlier copy the target answered late wrote the "
-                            "clipboard after the route had given up; what it held "
-                            "before was put back")
+                    prior = snapshot()
                 except OSError:
-                    note = ("an earlier copy the target answered late wrote the "
-                            "clipboard after the route had given up, and what it "
-                            "held before could NOT be put back")
-                with _late_lock:
-                    _late_copies.append(note)
-                return note
-            try:
-                prior = snapshot()
-            except OSError:
-                pass
-            seq = current
+                    pass
+                seq = current
         sleep(LATE_COPY_POLL_S)
     return None
 
@@ -250,6 +267,11 @@ def copy_route(node: WindowNode, *, want_text: bool = False) -> RouteResult:
     actually reading the grid. The probe leaves it False: a profile records
     that the route works and how many lines it gave, never the cells.
     """
+    with _clipboard_lock:
+        return _copy_route(node, want_text=want_text)
+
+
+def _copy_route(node: WindowNode, *, want_text: bool) -> RouteResult:
     try:
         prior = snapshot_clipboard()
         before_seq = user32.GetClipboardSequenceNumber()
