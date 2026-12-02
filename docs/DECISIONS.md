@@ -9426,10 +9426,28 @@ context changes that.
 **Not covered.** A native (non-Chromium) host on such a monitor is
 unmeasured, not cleared. A desktop where every monitor runs at the same
 scale refuses nothing. The cause of the misread is still not known. Lifting
-the refusal needs a measurement on the mixed-dpi desktop, not a model. Also
-not checked on the mixed-dpi desktop: that the monitor and system dpi
-read there are 96 and 120. No machine with one was reachable from this
-session, which had a single-monitor Windows VM.
+the refusal needs a measurement on the mixed-dpi desktop, not a model.
+
+**Measured on a mixed-dpi desktop, 2026-12-02.** The Windows VM on rocky
+was given a second virtio display. DISPLAY1 (primary) is at 100% and
+DISPLAY2, to its right, is at 125%. That is the reverse of the desktop
+that missed, so this tests the guard with the monitor *above* the system
+scale. The dpi read there is (120, 96), so the per-monitor-aware read
+sees through the virtualization. A stdio MCP client drove the server
+(`grant_targets`, `attach tier=interactive`, `click`):
+
+| Host and window | Click | Result |
+|---|---|---|
+| New Outlook, maximized on DISPLAY2 | `type=TreeItem name=/^Drafts/` | refused, `tier_exhausted`; title stayed "Mail - ... - Outlook" |
+| New Outlook, maximized on DISPLAY1 | the same | posted (tier 3); title "Drafts - ... - Outlook" |
+| Edge `--app`, maximized on DISPLAY2 | `type=Button name="Row 3"` | refused; the page saw no click |
+| Edge `--app`, restored on DISPLAY2 | the same | refused; the page saw no click |
+| Edge `--app`, maximized on DISPLAY1 | Rows 3, 7, 12 | posted; the page saw each row |
+
+Each refusal named "120 dpi", "96 dpi" and G#3. Tier 1 was declined by
+D#249, so nothing reached the host. A refused result still carries
+`posted_point`, the point the click would have gone to: it is the aim,
+not proof of delivery.
 
 **Evidence.** `tests/test_windows_dpi_guard.py` stands in the monitor's dpi
 and covers the measured case on both Chromium host classes, a monitor above
