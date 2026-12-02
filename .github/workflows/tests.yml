@@ -39,9 +39,16 @@ jobs:
           pip install -e ".[dev,server]"
       - name: Run the suite
         # PYTHONPATH=src matches the documented gate in CLAUDE.md.
-        run: python -m pytest
+        run: python -m pytest --junitxml=junit-windows.xml
         env:
           PYTHONPATH: src
+      - name: Upload JUnit report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: junit-windows
+          path: junit-windows.xml
+          if-no-files-found: warn
 
   pytest-linux:
     runs-on: ubuntu-24.04
@@ -67,6 +74,13 @@ jobs:
           .venv/bin/pip install --upgrade pip
           .venv/bin/pip install -e ".[dev,server]"
       - name: Run the suite
-        run: .venv/bin/python -m pytest -rs
+        run: .venv/bin/python -m pytest -rs --junitxml=junit-linux.xml
         env:
           PYTHONPATH: src
+      - name: Upload JUnit report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: junit-linux
+          path: junit-linux.xml
+          if-no-files-found: warn
